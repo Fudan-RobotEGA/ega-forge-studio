@@ -1,0 +1,64 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Run before npm/Wails generate any assets: a source-only checkout must pass.
+      - name: Verify Go dependencies
+        run: go mod verify
+      - name: Check Go formatting
+        run: |
+          $files = @(Get-ChildItem -File *.go; Get-ChildItem cmd,internal -Recurse -Filter *.go -File)
+          $unformatted = gofmt -l ($files | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($unformatted) { $unformatted; exit 1 }
+      - name: Vet Go
+        run: go vet ./...
+      - name: Test standalone checkout
+        run: go test ./...
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Build frontend and check types
+        run: npm --prefix frontend run build
+      - name: Install matching Wails CLI
+        run: |
+          $version = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go install "github.com/wailsapp/wails/v2/cmd/wails@$version"
+      - name: Build Windows desktop app
+        run: wails build -clean
+      - name: Build Windows CLI
+        run: go build -trimpath -o build/bin/ega.exe ./cmd/ega
+      - name: Build Linux amd64 CLI
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -o build/bin/ega ./cmd/ega
+      - name: Check tracked files stayed unchanged
+        run: git diff --exit-code

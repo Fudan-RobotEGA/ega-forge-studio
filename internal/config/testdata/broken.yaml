@@ -1,0 +1,83 @@
+schema_version: 2
+private_section:
+  anything: 1
+host:
+  baudrate: 0
+  timeout: 0
+  extra_field: 1
+devices:
+  drive:
+    type: dji_motor_group
+    port: uart1
+    rx_ids: [1, 2, 3, 4, 5]
+    model: m9999
+    safety:
+      timeout_ms: 0
+      on_offline: stop
+    reversed: [true]
+  arm:
+    type: dm_motor
+    port: can1
+    tx_id: 0
+    model: dm9999
+  loop:
+    type: unknown_device
+    port: nope
+    protocol:
+      tx:
+        fields:
+          - name: 123bad
+            type: float64
+    rx:
+      fields:
+        - name: twice
+          type: uint8
+        - name: twice
+          type: uint8
+  usb0:
+    type: usb
+    port: can1
+  usb1:
+    type: usb
+  imu_broken:
+    type: bmi088
+    mount:
+      x_axis: diagonal
+      z_axis: sideways
+    vqf:
+      sample_period: -1
+  imu_extra:
+    type: bmi088
+debug:
+  port: can1
+  messages:
+    log_info: 0x100
+    log_warn: 0x20
+    log_error: 0x20
+  telemetry_fields:
+    bad-name:
+      type: float64
+    ok:
+      type: int32
+      units: 1
+variables:
+  kp:
+    id: 1
+    type: float32
+    min: 0
+  ki:
+    id: 1
+    type: double
+  kd:
+    id: 300
+    type: bool
+    min: 0
+    max: 1
+daq:
+  port: uart1
+  block_bytes: 300
+  default_rate_hz: 5000
+  max_rate_hz: 1000
+overrides:
+  broken:
+    file: app/main.cpp

@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../schema/project.schema.yaml
+schema_version: 1
+
+host:
+  baudrate: 921600
+  timeout: 0.1
+
+devices:
+  dji_motor:
+    type: dji_motor_group
+    port: can1
+    tx_id: 0x200
+    model: m3508
+    rx_ids: [0x201, 0x202, 0x203, 0x204]
+    reversed: [false, false, false, false]
+  dm_motor:
+    type: dm_motor
+    port: can2
+    tx_id: 0x300
+    rx_id: 0x301
+    model: dm4310
+
+daq:
+  port: usb
+  block_bytes: 236
+  default_rate_hz: 800
+  max_rate_hz: 1000

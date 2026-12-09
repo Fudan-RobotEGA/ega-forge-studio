@@ -1,0 +1,33 @@
+# Frontend dependencies and generated Wails bindings
+/frontend/node_modules/
+/frontend/wailsjs/
+/frontend/package.json.md5
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+
+# Executables and build output; keep build/appicon.png and build/windows/.
+/build/bin/
+/bin/
+/ega
+/ega.exe
+/ega-studio
+/ega-studio.exe
+*.exe.old
+*.syso
+*.test
+*.test.exe
+/coverage.out
+/coverage.html
+
+# Local development files and captured data
+/.scratch/
+/.idea/
+/.vscode/
+/.zed/
+/.cache/
+/bench/runs/
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

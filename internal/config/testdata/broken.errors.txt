@@ -1,0 +1,39 @@
+private_section: 不支持的配置字段；发布版本不接受私有配置
+schema_version: 必须为 1
+host.extra_field: 不支持的配置字段
+devices.drive.port: dji_motor_group 不能使用 uart1
+devices.drive.safety.timeout_ms: 必须是 1 到 65535 之间的整数
+devices.drive.rx_ids: 必须是 1 到 4 个元素的数组
+devices.drive.model: 未知 DJI 型号: m9999
+devices.arm.tx_id: 必须是 0x000 到 0x7ff 的 CAN ID，且不能为 0
+devices.arm.model: 未知 DM 型号: dm9999
+devices.arm: 必须同时配置 tx_id 和 rx_id
+devices.loop.rx: 不支持的配置字段
+devices.loop.type: 未知设备类型: unknown_device
+devices.loop.port: 未知端口: nope
+devices.loop.protocol: 该设备类型不支持自定义载荷协议
+devices.usb0.port: USB 端口固定，不需要配置 port
+devices.usb0.protocol: 必须配置 tx 和 rx 协议字段
+devices.usb1.protocol: 必须配置 tx 和 rx 协议字段
+devices.imu_broken.mount.x_axis: 必须是 forward、left、backward 或 right
+devices.imu_broken.mount.z_axis: 必须是 up 或 down
+devices.imu_broken.vqf.sample_period: 必须是大于 0 的有限数值
+devices: USB CDC 只有一个物理链路，不能配置多个实例: usb0, usb1
+devices: BMI088 只有一个板上传感器，不能配置多个实例: imu_broken, imu_extra
+debug.port: 必须是 UART 端口
+debug.messages.log_info: 必须是 0x00 到 0xff 的整数
+debug.messages.log_error: 与 debug.messages.log_warn 重复
+debug.telemetry_fields.bad-name: 字段名必须是可用的 C++ 成员名
+debug.telemetry_fields.bad-name.type: 遥测字段类型无效，可选: int8, uint8, int16, uint16, int32, uint32, float32
+debug.telemetry_fields.ok.units: 必须是字符串
+variables.kp: min 和 max 必须同时配置
+variables.ki.id: 与 variables.kp 重复
+variables.ki.type: 类型无效，可选: bool, int8, uint8, int16, uint16, int32, uint32, float32
+variables.kd.id: 必须是 0x01 到 0xff 的整数
+variables.kd: bool 不支持 min/max
+host.baudrate: 必须是正整数
+host.timeout: 必须是正数
+daq.block_bytes: 必须是 32 到 236 之间的整数
+daq.default_rate_hz: 不能大于 max_rate_hz
+overrides.broken.match: 缺少字段
+overrides.broken.value: 缺少字段
