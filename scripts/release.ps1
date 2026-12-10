@@ -97,8 +97,15 @@ function Assert-ReleaseAvailable {
     & gh api "repos/$Repo" --silent
     if ($LASTEXITCODE -ne 0) { Fail "无法访问 $Repo；请检查网络与 GitHub 权限" }
 
-    $response = & gh api --include "repos/$Repo/releases/tags/$Tag" 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { Fail "$Repo 已有 Release $Tag" }
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $response = & gh api --include "repos/$Repo/releases/tags/$Tag" 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevErrPref
+    }
+    if ($code -eq 0) { Fail "$Repo 已有 Release $Tag" }
     if ($response -notmatch '(?m)^HTTP/\S+\s+404(?:\s|$)') {
         Fail "无法检查 $Repo 的 Release；请检查网络与权限：$response"
     }
