@@ -1,6 +1,6 @@
 ﻿# 发布前自检：在仓库根运行 pwsh -NoProfile -File scripts/preflight.ps1 [-SkipFrontend] [-SkipGui]
-# 会打印每一条执行的命令并原样透传输出；最后把 CLI（Windows + Linux）与 Windows 桌面端构建到 build/bin/，
-# 全部通过说明可以直接打标签、上传 Release（见 README.md 的「发布与版本」）。
+# 会打印每一条执行的命令并原样透传输出；最后把跨平台 CLI（Windows / Linux / macOS）与
+# Windows 桌面端及 checksums.txt 构建到 build/bin/，全部通过说明可以发布（见 README.md）。
 [CmdletBinding()]
 param(
     [switch]$SkipFrontend,
@@ -15,6 +15,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $frontend = Join-Path $root "studio/frontend"
 $onWindows = ($PSVersionTable.PSEdition -eq "Desktop") -or ($IsWindows -eq $true)
+$onMacOS = ($IsMacOS -eq $true)
 
 $failures = [System.Collections.Generic.List[string]]::new()
 $skips = [System.Collections.Generic.List[string]]::new()
@@ -44,7 +45,7 @@ function Initialize-TempDirs {
     }
     $env:GOCACHE = $goCache
     $env:npm_config_cache = $npmCache
-    New-Item -ItemType Directory -Force -Path $tmp, $goCache, $npmCache, (Join-Path $script:root "build/bin/linux-amd64") | Out-Null
+    New-Item -ItemType Directory -Force -Path $tmp, $goCache, $npmCache, (Join-Path $script:root "build/bin") | Out-Null
 }
 
 function Get-WorktreeSnapshot {
@@ -159,10 +160,17 @@ $null = Invoke-Tool "go vet" $root "go vet ./..." { go vet ./... }
 $null = Invoke-Tool "go test" $root "go test ./..." { go test ./... }
 
 Write-Step "CLI 构建"
-$winOk = Invoke-GoBuild "构建 Windows CLI" "windows" "amd64" "build/bin/ega.exe"
-$linuxOk = Invoke-GoBuild "构建 Linux amd64 CLI" "linux" "amd64" "build/bin/linux-amd64/ega"
+$winOk = Invoke-GoBuild "构建 Windows amd64 CLI" "windows" "amd64" "build/bin/ega-windows-amd64.exe"
+$linuxOk = Invoke-GoBuild "构建 Linux amd64 CLI" "linux" "amd64" "build/bin/ega-linux-amd64"
+$darwinOk = Invoke-GoBuild "构建 macOS arm64 CLI" "darwin" "arm64" "build/bin/ega-darwin-arm64"
 
-$hostCli = if ($onWindows) { Join-Path $root "build/bin/ega.exe" } else { Join-Path $root "build/bin/linux-amd64/ega" }
+$hostCli = if ($onWindows) {
+    Join-Path $root "build/bin/ega-windows-amd64.exe"
+} elseif ($onMacOS) {
+    Join-Path $root "build/bin/ega-darwin-arm64"
+} else {
+    Join-Path $root "build/bin/ega-linux-amd64"
+}
 $hostCliRel = Get-Relative $hostCli
 if (Test-Path -LiteralPath $hostCli) {
     Write-Host ""
@@ -177,7 +185,7 @@ if (Test-Path -LiteralPath $hostCli) {
     } else {
         Write-Ok "$hostCliRel version 校验通过"
     }
-} elseif (($onWindows -and $winOk) -or (-not $onWindows -and $linuxOk)) {
+} elseif (($onWindows -and $winOk) -or ($onMacOS -and $darwinOk) -or (-not $onWindows -and -not $onMacOS -and $linuxOk)) {
     Write-Fail "未找到构建产物：$hostCliRel"
 }
 
@@ -228,19 +236,62 @@ if ($SkipFrontend -or $SkipGui) {
                 & $script:wails build -s -m -nosyncgomod -nocolour
             }
             $guiStaged = Join-Path $stage "build/bin/ega-studio.exe"
-            $guiTarget = Join-Path $root "build/bin/ega-studio.exe"
+            $guiTarget = Join-Path $root "build/bin/ega-studio-windows-amd64.exe"
             if (-not (Test-Path -LiteralPath $guiStaged)) {
                 Write-Fail "wails build 没有产出 .temp/studio/build/bin/ega-studio.exe"
             } else {
                 try {
                     Copy-Item -LiteralPath $guiStaged -Destination $guiTarget -Force
-                    Write-Ok ("输出 build/bin/ega-studio.exe（{0:N0} B）" -f (Get-Item -LiteralPath $guiTarget).Length)
+                    Write-Ok ("输出 build/bin/ega-studio-windows-amd64.exe（{0:N0} B）" -f (Get-Item -LiteralPath $guiTarget).Length)
                 } catch {
-                    Write-Fail "复制 build/bin/ega-studio.exe 失败（先退出正在运行的 ega-studio.exe）：$_"
+                    Write-Fail "复制 build/bin/ega-studio-windows-amd64.exe 失败（先退出正在运行的 ega-studio.exe）：$_"
                 }
             }
         }
     }
+}
+
+Write-Step "校验清单"
+function Get-Sha256Hex([string]$FilePath) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($FilePath)
+        try {
+            $bytes = $sha.ComputeHash($stream)
+            return ([System.BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+$checksumNames = @(
+    "ega-darwin-arm64",
+    "ega-linux-amd64",
+    "ega-studio-windows-amd64.exe",
+    "ega-windows-amd64.exe"
+)
+$checksumLines = [System.Collections.Generic.List[string]]::new()
+foreach ($name in $checksumNames) {
+    $assetPath = Join-Path $root "build/bin/$name"
+    if (Test-Path -LiteralPath $assetPath -PathType Leaf) {
+        try {
+            $hash = Get-Sha256Hex $assetPath
+            if ($hash -notmatch "^[0-9a-f]{64}$") { throw "无效的 SHA-256 输出：$hash" }
+            $checksumLines.Add("$hash  $name")
+        } catch {
+            Write-Fail "计算 $name 的 SHA-256 失败：$_"
+        }
+    }
+}
+if ($checksumLines.Count -gt 0) {
+    $checksumFile = Join-Path $root "build/bin/checksums.txt"
+    [System.IO.File]::WriteAllText($checksumFile, ($checksumLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Ok "生成 build/bin/checksums.txt（$($checksumLines.Count) 项）"
+} else {
+    Write-Fail "没有可写入 checksums.txt 的构建产物"
 }
 
 $afterSnapshot = Get-WorktreeSnapshot
@@ -262,7 +313,7 @@ foreach ($item in $skips) { Write-Host "         - $item" }
 if ($failures.Count -eq 0) {
     Write-Host "   失败：0 项"
     Write-Host ""
-    Write-Host "通过。CLI 与 GUI 已构建到 build/bin/，提交改动后可发布："
+    Write-Host "通过。产物与 checksums.txt 已输出到 build/bin/，提交改动后可发布："
     Write-Host "     pwsh -NoProfile -File scripts/release.ps1"
     exit 0
 }

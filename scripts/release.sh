@@ -9,8 +9,20 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 REPO="Fudan-RobotEGA/ega-forge-studio"
-ASSET_NAMES=(ega.exe ega ega-studio.exe)
-ASSET_PATHS=(build/bin/ega.exe build/bin/linux-amd64/ega build/bin/ega-studio.exe)
+ASSET_NAMES=(
+    ega-windows-amd64.exe
+    ega-linux-amd64
+    ega-darwin-arm64
+    ega-studio-windows-amd64.exe
+    checksums.txt
+)
+ASSET_PATHS=(
+    build/bin/ega-windows-amd64.exe
+    build/bin/ega-linux-amd64
+    build/bin/ega-darwin-arm64
+    build/bin/ega-studio-windows-amd64.exe
+    build/bin/checksums.txt
+)
 TAG=""
 SKIP_PREFLIGHT=0
 DRY_RUN=0
@@ -105,8 +117,8 @@ ON_WINDOWS=0
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) ON_WINDOWS=1 ;;
 esac
-if (( ! ON_WINDOWS && ! SKIP_PREFLIGHT && ! DRY_RUN )) && [[ ! -s "build/bin/ega-studio.exe" ]]; then
-    die "当前非 Windows 平台，无法构建 build/bin/ega-studio.exe；请在 Windows 上发布，或准备好产物后加 --skip-preflight"
+if (( ! ON_WINDOWS && ! SKIP_PREFLIGHT && ! DRY_RUN )) && [[ ! -s "build/bin/ega-studio-windows-amd64.exe" ]]; then
+    die "当前非 Windows 平台，无法构建 build/bin/ega-studio-windows-amd64.exe；请在 Windows 上发布，或准备好产物后加 --skip-preflight"
 fi
 
 COMMIT="$(git rev-parse HEAD)"
@@ -136,6 +148,10 @@ fi
 if (( ! DRY_RUN || SKIP_PREFLIGHT )); then
     for path in "${ASSET_PATHS[@]}"; do
         [[ -f "${path}" && -s "${path}" ]] || die "缺少或为空：${path}；preflight 会在 build/bin/ 下构建它"
+    done
+    for name in "${ASSET_NAMES[@]}"; do
+        [[ "$name" == "checksums.txt" ]] && continue
+        grep -Eq "^[0-9a-f]{64}  ${name}$" build/bin/checksums.txt || die "build/bin/checksums.txt 缺少 ${name} 的 SHA-256 记录；请重新运行 preflight"
     done
 fi
 

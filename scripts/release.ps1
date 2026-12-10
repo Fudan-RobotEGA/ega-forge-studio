@@ -16,9 +16,11 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Split-Path -Parent $ScriptDir
 $Repo = "Fudan-RobotEGA/ega-forge-studio"
 $Assets = @(
-    @{ Name = "ega.exe"; Path = "build/bin/ega.exe" }
-    @{ Name = "ega"; Path = "build/bin/linux-amd64/ega" }
-    @{ Name = "ega-studio.exe"; Path = "build/bin/ega-studio.exe" }
+    @{ Name = "ega-windows-amd64.exe"; Path = "build/bin/ega-windows-amd64.exe" }
+    @{ Name = "ega-linux-amd64"; Path = "build/bin/ega-linux-amd64" }
+    @{ Name = "ega-darwin-arm64"; Path = "build/bin/ega-darwin-arm64" }
+    @{ Name = "ega-studio-windows-amd64.exe"; Path = "build/bin/ega-studio-windows-amd64.exe" }
+    @{ Name = "checksums.txt"; Path = "build/bin/checksums.txt" }
 )
 
 function Show-Usage {
@@ -179,6 +181,15 @@ try {
         if (-not $DryRun -or $SkipPreflight) {
             if (-not (Test-Path -LiteralPath $asset.Path -PathType Leaf) -or (Get-Item -LiteralPath $asset.Path).Length -eq 0) {
                 Fail "缺少或为空：$($asset.Path)；preflight 会在 build/bin/ 下构建它"
+            }
+        }
+    }
+    if (-not $DryRun -or $SkipPreflight) {
+        $checksumText = Get-Content -LiteralPath "build/bin/checksums.txt" -Raw
+        foreach ($asset in $Assets) {
+            if ($asset.Name -eq "checksums.txt") { continue }
+            if ($checksumText -notmatch ("(?m)^[0-9a-f]{64}  " + [regex]::Escape($asset.Name) + "$")) {
+                Fail "build/bin/checksums.txt 缺少 $($asset.Name) 的 SHA-256 记录；请重新运行 preflight"
             }
         }
     }

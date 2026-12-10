@@ -187,13 +187,18 @@ go build -trimpath -ldflags "-s -w -X main.Version=0.4.3" -o build/bin/ega.exe .
 ```
 
 普通源码构建保留开发版本号；`testdata/project/VERSION` 仅记录测试样例来源。
-CLI 构建及 Release 资产统一命名为 Windows 的 `ega.exe`、Linux 的 `ega`（本地路径
-`build/bin/linux-amd64/ega`），桌面资产为 `ega-studio.exe`，与下游安装和更新逻辑保持一致。
+Release 资产统一携带平台与架构后缀并附带 SHA-256 校验清单：
+
+- `ega-windows-amd64.exe`（Windows x64 CLI）
+- `ega-linux-amd64`（Linux x64 CLI）
+- `ega-darwin-arm64`（macOS Apple Silicon CLI）
+- `ega-studio-windows-amd64.exe`（Windows x64 桌面端）
+- `checksums.txt`（以上资产的 SHA-256 校验清单）
 
 ### 发布流程
 
 1. 更新根目录 `VERSION`（`x.y.z`），并在 `CHANGELOG.md` 添加对应的 `## x.y.z` 条目，提交并合并到 `main`。
-2. 运行发布前自检（包含 `go mod verify`、`gofmt`、`go vet`、`go test`、Windows/Linux CLI 交叉编译、前端与 Windows 桌面端构建）：
+2. 运行发布前自检（包含 `go mod verify`、`gofmt`、`go vet`、`go test`、Windows/Linux/macOS CLI 交叉编译、前端与 Windows 桌面端构建及 `checksums.txt` 生成）：
 
 ```powershell
 pwsh -NoProfile -File scripts/preflight.ps1
