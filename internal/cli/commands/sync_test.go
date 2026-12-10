@@ -58,17 +58,8 @@ func readRepoToolsFile(t *testing.T, directory, name string) string {
 }
 
 // newUpdateFixture 造一对仓库：upstream 打 v0.1.0，project 是它的克隆。
-// stubCLIInstall 让更新流程的收尾不做网络请求。
-func stubCLIInstall(t *testing.T) {
-	t.Helper()
-	previous := installCLIAfterUpdate
-	installCLIAfterUpdate = func(string, string) {}
-	t.Cleanup(func() { installCLIAfterUpdate = previous })
-}
-
 func newUpdateFixture(t *testing.T) (project, upstream string) {
 	t.Helper()
-	stubCLIInstall(t)
 	initUpdateRepoTools(t)
 	base := t.TempDir()
 	upstream = filepath.Join(base, "upstream")

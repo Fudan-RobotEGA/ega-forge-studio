@@ -4,7 +4,7 @@
 #   irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
 #
 # 常用环境变量（irm | iex 模式下生效）：
-#   $env:EGA_VERSION = "v0.4.3"      指定安装版本（默认安装最新正式版）
+#   $env:EGA_VERSION = "v0.5.0"      指定安装版本（默认安装最新正式版）
 #   $env:EGA_CLI_ONLY = "1"          仅安装 CLI，跳过桌面端 ega-studio
 #   $env:EGA_HOME = "C:\path\.ega"   自定义安装根目录（默认 $HOME\.ega）
 #   $env:EGA_NO_MODIFY_PATH = "1"    不修改用户环境变量 Path
@@ -38,7 +38,7 @@ EGA Forge Studio Windows 安装脚本
 
 Usage:
   irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
-  pwsh -NoProfile -File scripts/install.ps1 [-Version v0.4.3] [-CliOnly] [-NoModifyPath]
+  pwsh -NoProfile -File scripts/install.ps1 [-Version v0.5.0] [-CliOnly] [-NoModifyPath]
 
 默认安装位置：
   CLI    : %USERPROFILE%\.ega\cli\ega.exe（自动加入用户 Path，全局可用 ega）

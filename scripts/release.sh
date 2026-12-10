@@ -37,7 +37,7 @@ EGA Forge Studio 版本发布
 
 Usage:
   bash scripts/release.sh                   发布 VERSION 对应的版本
-  bash scripts/release.sh --tag v0.4.3      指定标签（必须与 VERSION 一致）
+  bash scripts/release.sh --tag v0.5.0      指定标签（必须与 VERSION 一致）
   bash scripts/release.sh --skip-preflight  跳过 preflight（产物已构建好）
   bash scripts/release.sh --dry-run         检查并预演发布；不构建、不打标签、不上传
   bash scripts/release.sh --help            显示本帮助

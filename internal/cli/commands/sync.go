@@ -2,14 +2,10 @@ package commands
 
 // sync.go 实现 ega sync：把 Forge 官方稳定版本合并到当前分支。
 //
-// 行为与旧 TypeScript 版（已随 _tools/host 删除）的 updater.ts 对齐：工作区必须干净、优先使用 upstream 远程、
-// 只接受 vMAJOR.MINOR.PATCH 标签、合并前保存 backup ref、冲突后由 --continue /
-// --abort 收尾，检查结果缓存在 .git/ega/update-check.json（24 小时）。
-//
-// 与 TS 版唯一的差异在合并成功之后：TS 版直接 npm run build 重建 Host CLI，Go 版
-// 改为下载该标签对应的 Release 资产（见 utils/update_release.go），用户既不需要 Go 也不需要
-// Node 工具链：更新只替换根目录的二进制，前端依赖由开发者在 _tools/studio/studio/frontend
-// 自行安装。
+// 工作区必须干净、优先使用 upstream 远程、只接受 vMAJOR.MINOR.PATCH 标签、
+// 合并前保存 backup ref、冲突后由 --continue / --abort 收尾，
+// 检查结果缓存在 .git/ega/update-check.json（24 小时）。
+// 上位机自身升级已独立为 ega update，ega sync 仅负责同步固件工程代码。
 
 import (
 	"bufio"
@@ -43,9 +39,6 @@ const (
 	updateCheckTimeout = 2 * time.Second
 	updateGitTimeout   = 15 * time.Second
 )
-
-// installCLIAfterUpdate 是更新成功后的安装步骤，测试可替换以保持离线。
-var installCLIAfterUpdate = utils.InstallCLIAfterUpdate
 
 // NewSyncCommand 创建项目同步命令，version 为当前 CLI 的构建版本。
 func NewSyncCommand(settings *utils.Options, version string) *cobra.Command {
@@ -386,23 +379,14 @@ type updateStateFile struct {
 	Tag string `json:"tag"`
 }
 
-// finishUpdate 清理更新状态文件，然后把该标签的 CLI 装到仓库根目录。
-// 更新只替换二进制：前端依赖属于开发者构建流程，用户不需要 Node 工具链。
+// finishUpdate 清理更新状态文件并提示同步完成。
 func finishUpdate(root string) error {
 	state, err := updateStatePath(root)
 	if err != nil {
 		return err
 	}
-	tag := ""
-	if data, readError := os.ReadFile(state); readError == nil {
-		var value updateStateFile
-		if json.Unmarshal(data, &value) == nil {
-			tag = value.Tag
-		}
-	}
 	defer func() { _ = os.Remove(state) }()
-	fmt.Println("更新完成。")
-	installCLIAfterUpdate(root, tag)
+	fmt.Println("更新完成。如需同步升级上位机工具，请运行 ega update。")
 	return nil
 }
 

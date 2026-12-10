@@ -6,7 +6,7 @@
 #   curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.sh | zsh
 #
 # 常用环境变量（管道安装模式下生效）：
-#   EGA_VERSION=v0.4.3        指定安装版本（默认安装最新正式版）
+#   EGA_VERSION=v0.5.0        指定安装版本（默认安装最新正式版）
 #   EGA_HOME=/path/to/.ega    自定义安装根目录（默认 $HOME/.ega）
 #   EGA_NO_MODIFY_PATH=1      不修改 shell 配置文件中的 PATH
 set -eu
@@ -27,7 +27,7 @@ EGA Forge Studio Linux / macOS 安装脚本
 Usage:
   curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.sh | bash
   curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.sh | zsh
-  sh scripts/install.sh [--version v0.4.3] [--no-modify-path]
+  sh scripts/install.sh [--version v0.5.0] [--no-modify-path]
 
 默认安装位置：
   CLI : ~/.ega/cli/ega（自动写入 ~/.bashrc 或 ~/.zshrc，全局可用 ega）

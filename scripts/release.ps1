@@ -31,7 +31,7 @@ EGA Forge Studio 版本发布
 
 Usage:
   pwsh -NoProfile -File scripts/release.ps1                 发布 VERSION 对应的版本
-  pwsh -NoProfile -File scripts/release.ps1 -Tag v0.4.3     指定标签（必须与 VERSION 一致）
+  pwsh -NoProfile -File scripts/release.ps1 -Tag v0.5.0     指定标签（必须与 VERSION 一致）
   pwsh -NoProfile -File scripts/release.ps1 -SkipPreflight  跳过 preflight（产物已构建好）
   pwsh -NoProfile -File scripts/release.ps1 -DryRun         检查并预演发布；不构建、不打标签、不上传
   pwsh -NoProfile -File scripts/release.ps1 -Help           显示本帮助

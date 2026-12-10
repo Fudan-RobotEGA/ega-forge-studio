@@ -30,8 +30,10 @@ import (
 )
 
 const (
-	selfUpdateRepository = "Fudan-RobotEGA/ega-forge-studio"
-	selfUpdateUserAgent  = "ega-cli"
+	selfUpdateRepository   = "Fudan-RobotEGA/ega-forge-studio"
+	selfUpdateUserAgent    = "ega-cli"
+	minimumCLIAssetSize    = 1 << 20
+	releaseDownloadTimeout = 2 * time.Minute
 )
 
 var (
@@ -429,6 +431,44 @@ func copyFile(src, dst string) error {
 	}
 	defer func() { _ = in.Close() }()
 	return writeBody(in, dst)
+}
+
+// writeBody 把响应体写到 destination，失败时不留残文件。
+func writeBody(body io.Reader, destination string) error {
+	file, err := os.Create(destination)
+	if err != nil {
+		return err
+	}
+	_, copyError := io.Copy(file, body)
+	closeError := file.Close()
+	if copyError != nil {
+		_ = os.Remove(destination)
+		return copyError
+	}
+	if closeError != nil {
+		_ = os.Remove(destination)
+		return closeError
+	}
+	return nil
+}
+
+// replaceExecutable 用 staged 覆盖 current；旧文件无法删除时保留为 .old。
+func replaceExecutable(current, staged string) error {
+	backup := current + ".old"
+	_ = os.Remove(backup)
+	if _, err := os.Stat(current); err == nil {
+		if err := os.Rename(current, backup); err != nil {
+			return fmt.Errorf("无法替换 %s（可能仍在运行）：%w", current, err)
+		}
+	}
+	if err := os.Rename(staged, current); err != nil {
+		_ = os.Rename(backup, current)
+		return err
+	}
+	if err := os.Remove(backup); err != nil && !os.IsNotExist(err) {
+		fmt.Printf("旧的可执行文件仍被占用，保留为 %s，下次启动时将自动清理。\n", filepath.Base(backup))
+	}
+	return nil
 }
 
 // ResolveCLITargetPath 返回当前运行的 ega 可执行文件路径（解析软链接），失败时回退 ~/.ega/cli/ega(.exe)。

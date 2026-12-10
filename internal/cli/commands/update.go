@@ -26,7 +26,7 @@ func NewUpdateCommand(currentVersion string) *cobra.Command {
 		Example: strings.Join([]string{
 			"  ega update",
 			"  ega update --check",
-			"  ega update v0.4.3",
+			"  ega update v0.5.0",
 			"  ega update --cli-only",
 			"  ega update --studio",
 		}, "\n"),
