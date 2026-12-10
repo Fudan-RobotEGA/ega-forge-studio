@@ -1,13 +1,13 @@
-# EGA Forge Studio Windows 一键安装脚本（兼容 PowerShell 5.1 与 PowerShell 7+）
+# EGA Forge Studio Windows installer (PowerShell 5.1 and PowerShell 7+)
 #
-# 一行安装：
+# One-line install:
 #   irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
 #
-# 常用环境变量（irm | iex 模式下生效）：
-#   $env:EGA_VERSION = "v0.5.0"      指定安装版本（默认安装最新正式版）
-#   $env:EGA_CLI_ONLY = "1"          仅安装 CLI，跳过桌面端 ega-studio
-#   $env:EGA_HOME = "C:\path\.ega"   自定义安装根目录（默认 $HOME\.ega）
-#   $env:EGA_NO_MODIFY_PATH = "1"    不修改用户环境变量 Path
+# Environment variables (for irm | iex):
+#   $env:EGA_VERSION = "v0.5.0"      Install a specific version (default: latest release)
+#   $env:EGA_CLI_ONLY = "1"          Install CLI only, skip EGA Studio desktop app
+#   $env:EGA_HOME = "C:\path\.ega"   Custom install root (default: $HOME\.ega)
+#   $env:EGA_NO_MODIFY_PATH = "1"    Do not modify User Path
 param(
     [string]$Version = "",
     [switch]$CliOnly,
@@ -16,11 +16,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {
-    # PowerShell 7+ 默认已启用现代 TLS。
+    # PowerShell 7+ uses modern TLS by default.
 }
 
 $Repo = "Fudan-RobotEGA/ega-forge-studio"
@@ -33,14 +32,14 @@ if (-not $NoModifyPath -and $env:EGA_NO_MODIFY_PATH -eq "1") { $NoModifyPath = $
 
 function Show-Usage {
     Write-Host @'
-EGA Forge Studio Windows 安装脚本
+EGA Forge Studio Windows Installer
 
 Usage:
   irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
   pwsh -NoProfile -File scripts/install.ps1 [-Version v0.5.0] [-CliOnly] [-NoModifyPath]
 
-默认安装位置：
-  CLI    : %USERPROFILE%\.ega\cli\ega.exe（自动加入用户 Path，全局可用 ega）
+Default install paths:
+  CLI    : %USERPROFILE%\.ega\cli\ega.exe (added to User Path)
   Studio : %USERPROFILE%\.ega\studio\ega-studio.exe
 '@
 }
@@ -75,14 +74,33 @@ function Get-RequestHeaders {
 }
 
 function Get-LatestTag {
+    if (-not $env:EGA_API_BASE) {
+        try {
+            $req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repo/releases/latest")
+            $req.Method = "HEAD"
+            $req.AllowAutoRedirect = $false
+            $req.UserAgent = "ega-installer"
+            $resp = $req.GetResponse()
+            try {
+                $loc = $resp.Headers["Location"]
+                if ($loc -and $loc -match '/releases/tag/([^/?#]+)$') {
+                    return $Matches[1].Trim()
+                }
+            } finally {
+                $resp.Close()
+            }
+        } catch {
+            # Fallback to GitHub API below.
+        }
+    }
     $url = "$ApiBase/releases/latest"
     try {
         $resp = Invoke-RestMethod -Uri $url -Headers (Get-RequestHeaders) -UseBasicParsing
     } catch {
-        Fail "无法获取最新版本（$url）：$($_.Exception.Message)"
+        Fail "Failed to fetch latest release ($url): $($_.Exception.Message)"
     }
     if (-not $resp -or -not $resp.tag_name) {
-        Fail "GitHub API 返回缺少 tag_name（$url）"
+        Fail "GitHub API response missing tag_name ($url)"
     }
     return "$($resp.tag_name)".Trim()
 }
@@ -96,7 +114,7 @@ function Invoke-Download([string]$Url, [string]$Destination) {
         Invoke-WebRequest -Uri $Url -OutFile $Destination -Headers (Get-RequestHeaders) -UseBasicParsing
     } catch {
         Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
-        Fail "下载失败（$Url）：$($_.Exception.Message)"
+        Fail "Download failed ($Url): $($_.Exception.Message)"
     } finally {
         $ProgressPreference = $progressPref
     }
@@ -120,26 +138,26 @@ function Get-Sha256Hex([string]$FilePath) {
 function Assert-Checksum([string]$FilePath, [string]$AssetName, [string]$ChecksumText) {
     $pattern = "(?m)^([0-9a-f]{64})  " + [regex]::Escape($AssetName) + "\r?$"
     if ($ChecksumText -notmatch $pattern) {
-        Fail "checksums.txt 中缺少 $AssetName 的 SHA-256 记录"
+        Fail "checksums.txt is missing SHA-256 entry for $AssetName"
     }
     $expected = $Matches[1].ToLowerInvariant()
     $actual = Get-Sha256Hex $FilePath
     if ($actual -ne $expected) {
-        Fail "$AssetName SHA-256 校验失败（期望 $expected，实际 $actual）"
+        Fail "SHA-256 mismatch for $AssetName (expected $expected, got $actual)"
     }
 }
 
 function Assert-WindowsExecutable([string]$FilePath, [string]$AssetName) {
     $info = Get-Item -LiteralPath $FilePath
     if ($info.Length -lt 1048576) {
-        Fail "$AssetName 文件过小（$($info.Length) B），可能不是有效的发布资产"
+        Fail "$AssetName is too small ($($info.Length) B); not a valid release binary"
     }
     $stream = [System.IO.File]::OpenRead($FilePath)
     try {
         $buf = New-Object byte[] 2
         $read = $stream.Read($buf, 0, 2)
         if ($read -ne 2 -or $buf[0] -ne 0x4D -or $buf[1] -ne 0x5A) {
-            Fail "$AssetName 不是有效的 Windows 可执行文件（缺少 MZ 头）"
+            Fail "$AssetName is not a valid Windows executable (missing MZ header)"
         }
     } finally {
         $stream.Dispose()
@@ -151,15 +169,15 @@ function Assert-CLIVersion([string]$FilePath, [string]$ExpectedVersion) {
         $versionOutput = (& $FilePath version 2>&1 | Out-String).Trim()
         $versionExitCode = $LASTEXITCODE
     } catch {
-        Fail "运行暂存 CLI version 失败：$($_.Exception.Message)"
+        Fail "Failed to run staged CLI version check: $($_.Exception.Message)"
     }
     if ($versionExitCode -ne 0) {
-        Fail "运行暂存 CLI version 失败：$versionOutput"
+        Fail "Staged CLI version check failed: $versionOutput"
     }
     $firstLine = (($versionOutput -split "`n")[0]).Trim()
     $pattern = "^EGA\s+.*(?:\s)v?" + [regex]::Escape($ExpectedVersion) + "(?:\s|$)"
     if ($firstLine -notmatch $pattern) {
-        Fail "暂存 CLI 版本与目标版本 $ExpectedVersion 不一致：$versionOutput"
+        Fail "Staged CLI version does not match $ExpectedVersion : $versionOutput"
     }
     Ok $firstLine
 }
@@ -171,7 +189,7 @@ function Install-Binary([string]$StagedPath, [string]$TargetPath, [string]$Label
         try {
             Move-Item -LiteralPath $TargetPath -Destination $backup -Force
         } catch {
-            Fail "无法替换 $TargetPath（请先关闭正在运行的 $Label）：$($_.Exception.Message)"
+            Fail "Cannot replace $TargetPath (close running $Label first): $($_.Exception.Message)"
         }
     }
     try {
@@ -180,7 +198,7 @@ function Install-Binary([string]$StagedPath, [string]$TargetPath, [string]$Label
         if (Test-Path -LiteralPath $backup) {
             Move-Item -LiteralPath $backup -Destination $TargetPath -Force -ErrorAction SilentlyContinue
         }
-        Fail "安装 $TargetPath 失败：$($_.Exception.Message)"
+        Fail "Failed to install $TargetPath : $($_.Exception.Message)"
     }
     Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
 }
@@ -200,11 +218,11 @@ function Add-UserPath([string]$Directory) {
         }
     }
     if ($exists) {
-        Ok "用户 Path 已包含 $Directory"
+        Ok "User Path already contains $Directory"
     } else {
         $updated = if ($userPath) { "$userPath;$Directory" } else { $Directory }
         [Environment]::SetEnvironmentVariable("Path", $updated, "User")
-        Ok "已将 $Directory 加入用户 Path"
+        Ok "Added $Directory to User Path"
     }
 
     $sessionEntries = ($env:Path -split ";") | Where-Object { $_ -and $_.Trim() }
@@ -221,10 +239,9 @@ function Add-UserPath([string]$Directory) {
 }
 
 try {
-    # 架构校验（当前 Windows 发布目标为 amd64）。
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if (-not [Environment]::Is64BitOperatingSystem -or $arch -ne "AMD64") {
-        Fail "当前仅提供 Windows amd64 资产，检测到系统架构：$arch"
+        Fail "Only Windows amd64 assets are published; detected architecture: $arch"
     }
 
     $egaHome = if ($env:EGA_HOME) { $env:EGA_HOME } else { Join-Path $HOME ".ega" }
@@ -237,27 +254,27 @@ try {
         New-Item -ItemType Directory -Force -Path $studioCache | Out-Null
     }
 
-    Step "确定安装版本"
+    Step "Resolve version"
     if ($Version) {
         $Tag = if ($Version.StartsWith("v")) { $Version.Trim() } else { "v$($Version.Trim())" }
     } else {
         $Tag = Get-LatestTag
     }
-    Ok "目标版本：$Tag"
+    Ok "Target version: $Tag"
 
     $checksumFile = Join-Path $cliCache "checksums.txt"
     $cliStaged = Join-Path $cliCache "ega-windows-amd64.tmp.exe"
     $studioStaged = Join-Path $studioCache "ega-studio-windows-amd64.exe.tmp"
 
     try {
-        Step "下载校验清单"
+        Step "Download checksums"
         $checksumUrl = "$ReleaseBase/$Tag/checksums.txt"
         Info $checksumUrl
         Invoke-Download $checksumUrl $checksumFile
         $checksumText = [System.IO.File]::ReadAllText($checksumFile, [System.Text.UTF8Encoding]::new($false))
-        Ok "checksums.txt 已就绪"
+        Ok "checksums.txt ready"
 
-        Step "安装 ega CLI"
+        Step "Install ega CLI"
         $cliAsset = "ega-windows-amd64.exe"
         $cliUrl = "$ReleaseBase/$Tag/$cliAsset"
         Info $cliUrl
@@ -267,10 +284,10 @@ try {
         Assert-CLIVersion $cliStaged ($Tag -replace '^v', '')
         $cliTarget = Join-Path $cliDir "ega.exe"
         Install-Binary $cliStaged $cliTarget "ega.exe"
-        Ok "已安装 $cliTarget"
+        Ok "Installed $cliTarget"
 
         if (-not $CliOnly) {
-            Step "安装 EGA Studio 桌面端"
+            Step "Install EGA Studio"
             $studioAsset = "ega-studio-windows-amd64.exe"
             $studioUrl = "$ReleaseBase/$Tag/$studioAsset"
             Info $studioUrl
@@ -279,30 +296,29 @@ try {
             Assert-WindowsExecutable $studioStaged $studioAsset
             $studioTarget = Join-Path $studioDir "ega-studio.exe"
             Install-Binary $studioStaged $studioTarget "ega-studio.exe"
-            # 与 CLI 共用发布标签，仅在桌面端安装成功后写入。
             [System.IO.File]::WriteAllText((Join-Path $studioDir "VERSION"), "$Tag`n", [System.Text.UTF8Encoding]::new($false))
-            Ok "已安装 $studioTarget"
+            Ok "Installed $studioTarget"
         }
     } finally {
         Remove-Item -LiteralPath $checksumFile, $cliStaged, $studioStaged -Force -ErrorAction SilentlyContinue
     }
 
-    Step "配置环境变量"
+    Step "Configure PATH"
     if ($NoModifyPath) {
-        Info "已跳过修改 Path（-NoModifyPath / EGA_NO_MODIFY_PATH=1）"
+        Info "Skipped Path update (-NoModifyPath / EGA_NO_MODIFY_PATH=1)"
     } else {
         Add-UserPath $cliDir
     }
 
     Write-Host ""
-    Write-Host "安装完成！" -ForegroundColor Green
+    Write-Host "Installation complete!" -ForegroundColor Green
     Write-Host "  CLI    : $(Join-Path $cliDir 'ega.exe')"
     if (-not $CliOnly) {
         Write-Host "  Studio : $(Join-Path $studioDir 'ega-studio.exe')"
     }
     Write-Host ""
-    Write-Host "当前终端已可直接运行 ega；其他已打开的终端请重开窗口后生效。"
+    Write-Host "You can run 'ega' in this terminal now; restart other open terminals to pick up PATH."
 } catch {
-    Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     if ($PSCommandPath) { exit 1 }
 }

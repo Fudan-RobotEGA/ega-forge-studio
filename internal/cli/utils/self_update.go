@@ -38,11 +38,12 @@ const (
 
 var (
 	// 这些变量可在测试中替换，避免单元测试访问外网或依赖真实文件大小。
-	selfUpdateAPIBase      = "https://api.github.com/repos/" + selfUpdateRepository
-	selfUpdateDownloadBase = "https://github.com/" + selfUpdateRepository + "/releases/download"
-	selfUpdateMinAssetSize = int64(minimumCLIAssetSize)
-	selfUpdateHTTPTimeout  = releaseDownloadTimeout
-	selfUpdateSmokeTest    = verifyStagedCLIVersion
+	selfUpdateAPIBase       = "https://api.github.com/repos/" + selfUpdateRepository
+	selfUpdateLatestPageURL = "https://github.com/" + selfUpdateRepository + "/releases/latest"
+	selfUpdateDownloadBase  = "https://github.com/" + selfUpdateRepository + "/releases/download"
+	selfUpdateMinAssetSize  = int64(minimumCLIAssetSize)
+	selfUpdateHTTPTimeout   = releaseDownloadTimeout
+	selfUpdateSmokeTest     = verifyStagedCLIVersion
 )
 
 var strictSemverPattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$`)
@@ -144,10 +145,16 @@ func parseSemverParts(value string) ([3]int, bool, bool) {
 	return [3]int{major, minor, patch}, isPrerelease, true
 }
 
-// ResolveSelfUpdateTag 解析目标发布标签；requested 为空时查询 GitHub 最新正式 Release。
+// ResolveSelfUpdateTag 解析目标发布标签；requested 为空时优先通过 GitHub
+// releases/latest 重定向解析（避免触发 api.github.com 匿名限流），失败再退回 REST API。
 func ResolveSelfUpdateTag(requested string) (string, error) {
 	if strings.TrimSpace(requested) != "" {
 		return NormalizeReleaseTag(requested)
+	}
+	if selfUpdateLatestPageURL != "" && selfUpdateAPIBase == "https://api.github.com/repos/"+selfUpdateRepository {
+		if tag, ok := resolveLatestTagByRedirect(selfUpdateLatestPageURL); ok {
+			return tag, nil
+		}
 	}
 	client := &http.Client{Timeout: selfUpdateHTTPTimeout}
 	request, err := http.NewRequest(http.MethodGet, selfUpdateAPIBase+"/releases/latest", nil)
@@ -178,6 +185,36 @@ func ResolveSelfUpdateTag(requested string) (string, error) {
 		return "", errors.New("GitHub Release 响应缺少 tag_name")
 	}
 	return tag, nil
+}
+
+func resolveLatestTagByRedirect(latestURL string) (string, bool) {
+	client := &http.Client{
+		Timeout: selfUpdateHTTPTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	request, err := http.NewRequest(http.MethodHead, latestURL, nil)
+	if err != nil {
+		return "", false
+	}
+	request.Header.Set("User-Agent", selfUpdateUserAgent)
+	response, err := client.Do(request)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = response.Body.Close() }()
+	location := strings.TrimSpace(response.Header.Get("Location"))
+	idx := strings.Index(location, "/releases/tag/")
+	if idx < 0 {
+		return "", false
+	}
+	tag := location[idx+len("/releases/tag/"):]
+	if cut := strings.IndexAny(tag, "?#"); cut >= 0 {
+		tag = tag[:cut]
+	}
+	tag = strings.TrimSpace(tag)
+	return tag, tag != ""
 }
 
 func envReleaseToken() string {

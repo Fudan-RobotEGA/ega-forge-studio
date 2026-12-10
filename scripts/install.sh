@@ -117,6 +117,20 @@ download_file() {
 }
 
 fetch_latest_tag() {
+    if [ -z "${EGA_API_BASE:-}" ] && command -v curl >/dev/null 2>&1; then
+        redirect_url="$(curl -fsSI -H "User-Agent: ega-installer" -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
+        case "$redirect_url" in
+            */releases/tag/*)
+                tag="${redirect_url##*/releases/tag/}"
+                tag="${tag%%\?*}"
+                tag="${tag%%#*}"
+                if [ -n "$tag" ]; then
+                    printf "%s" "$tag"
+                    return 0
+                fi
+                ;;
+        esac
+    fi
     api_url="$API_BASE/releases/latest"
     tmp_json="$CLI_CACHE/latest.json"
     download_file "$api_url" "$tmp_json"
