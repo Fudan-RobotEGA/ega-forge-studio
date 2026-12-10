@@ -44,6 +44,8 @@ ega update --cli-only   # 仅更新 CLI
 ega update --studio     # 同时安装或更新 Windows 桌面端
 ```
 
+`--studio` 可随时补装 Windows 桌面端；若因桌面端正在运行导致更新失败，关闭后重新运行 `ega update` 即可。
+
 ## 项目结构
 
 ```text

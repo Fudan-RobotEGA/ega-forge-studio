@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -164,5 +165,37 @@ func TestDownloadAndInstallSelfUpdate(t *testing.T) {
 		SmokeVersion: true,
 	}); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("期望冒烟校验失败，实际：%v", err)
+	}
+	installed, err = os.ReadFile(target)
+	if err != nil || string(installed) != string(payload) {
+		t.Fatalf("校验失败后原二进制发生变化：%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "ega-windows-amd64.tmp.exe")); !os.IsNotExist(err) {
+		t.Fatalf("校验失败后暂存文件未清理：%v", err)
+	}
+}
+
+func TestVerifyCLIVersionOutput(t *testing.T) {
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	cases := []struct {
+		name, output string
+		valid        bool
+	}{
+		{"精确版本", "EGA Forge Host CLI 0.4.3 (" + platform + ")", true},
+		{"末尾换行", "EGA Forge Host CLI 0.4.3 (" + platform + ")\r\n", true},
+		{"未来扩展多行输出", "EGA Studio CLI 0.4.3 (" + platform + ")\ncommit 1234567", true},
+		{"旧版本", "EGA Forge Host CLI 0.4.2 (" + platform + ")", false},
+		{"版本子串", "EGA Forge Host CLI 0.4.30 (" + platform + ")", false},
+		{"预发布版本", "EGA Forge Host CLI 0.4.3-dev (" + platform + ")", false},
+		{"额外输出", "error 0.4.3\nEGA Forge Host CLI 0.4.2 (" + platform + ")", false},
+		{"无效格式", "0.4.3", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := verifyCLIVersionOutput(tc.output, "0.4.3")
+			if (err == nil) != tc.valid {
+				t.Fatalf("verifyCLIVersionOutput(%q) = %v", tc.output, err)
+			}
+		})
 	}
 }

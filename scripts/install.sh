@@ -234,14 +234,38 @@ verify_checksum "$STAGED_CLI" "$ASSET" "$CHECKSUM_FILE"
 
 file_size="$(wc -c < "$STAGED_CLI" | tr -d ' ')"
 [ "$file_size" -ge 1048576 ] || die "$ASSET 文件过小（${file_size} B），可能不是有效的发布资产"
+magic="$(od -An -tx1 -N4 "$STAGED_CLI" | tr -d ' \n')"
+case "$OS:$magic" in
+    linux:7f454c46|darwin:feedfacf|darwin:cffaedfe|darwin:cafebabe|darwin:bebafeca) ;;
+    *) die "$ASSET 可执行文件格式与当前平台不匹配" ;;
+esac
 
 chmod 0755 "$STAGED_CLI"
 if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
     xattr -d com.apple.quarantine "$STAGED_CLI" 2>/dev/null || true
 fi
 
+step "验证暂存 CLI"
+ver_out="$("$STAGED_CLI" version 2>&1)" || die "运行暂存 CLI version 失败：$ver_out"
+ver_first="$(printf '%s\n' "$ver_out" | head -n 1 | tr -d '\r')"
+expected_ver="${TAG#v}"
+matched=0
+case "$ver_first" in
+    "EGA "*)
+        for tok in $ver_first; do
+            if [ "$tok" = "$expected_ver" ] || [ "$tok" = "v$expected_ver" ]; then
+                matched=1
+                break
+            fi
+        done
+        ;;
+esac
+[ "$matched" -eq 1 ] || die "暂存 CLI 版本与目标版本 ${expected_ver} 不一致：$ver_out"
+ok "$ver_first"
+
 TARGET_CLI="$CLI_DIR/ega"
-mv -f "$STAGED_CLI" "$TARGET_CLI"
+# 暂存文件与目标位于同一文件系统，重命名失败时原文件保持原样。
+mv -f "$STAGED_CLI" "$TARGET_CLI" || die "安装 $TARGET_CLI 失败"
 ok "已安装 $TARGET_CLI"
 
 PRIMARY_RC=""
@@ -251,10 +275,6 @@ if [ "$NO_MODIFY_PATH" = "1" ]; then
 else
     configure_shell_path
 fi
-
-step "安装验证"
-ver_out="$("$TARGET_CLI" version 2>&1)" || die "运行 $TARGET_CLI version 失败：$ver_out"
-ok "$ver_out"
 
 printf "\n安装完成！\n"
 printf "  CLI : %s\n" "$TARGET_CLI"

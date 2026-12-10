@@ -145,6 +145,24 @@ function Assert-WindowsExecutable([string]$FilePath, [string]$AssetName) {
     }
 }
 
+function Assert-CLIVersion([string]$FilePath, [string]$ExpectedVersion) {
+    try {
+        $versionOutput = (& $FilePath version 2>&1 | Out-String).Trim()
+        $versionExitCode = $LASTEXITCODE
+    } catch {
+        Fail "运行暂存 CLI version 失败：$($_.Exception.Message)"
+    }
+    if ($versionExitCode -ne 0) {
+        Fail "运行暂存 CLI version 失败：$versionOutput"
+    }
+    $firstLine = (($versionOutput -split "`n")[0]).Trim()
+    $pattern = "^EGA\s+.*(?:\s)v?" + [regex]::Escape($ExpectedVersion) + "(?:\s|$)"
+    if ($firstLine -notmatch $pattern) {
+        Fail "暂存 CLI 版本与目标版本 $ExpectedVersion 不一致：$versionOutput"
+    }
+    Ok $firstLine
+}
+
 function Install-Binary([string]$StagedPath, [string]$TargetPath, [string]$Label) {
     $backup = "$TargetPath.old"
     Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
@@ -226,7 +244,7 @@ if ($Version) {
 Ok "目标版本：$Tag"
 
 $checksumFile = Join-Path $cliCache "checksums.txt"
-$cliStaged = Join-Path $cliCache "ega-windows-amd64.exe.tmp"
+$cliStaged = Join-Path $cliCache "ega-windows-amd64.tmp.exe"
 $studioStaged = Join-Path $studioCache "ega-studio-windows-amd64.exe.tmp"
 
 try {
@@ -244,6 +262,7 @@ try {
     Invoke-Download $cliUrl $cliStaged
     Assert-Checksum $cliStaged $cliAsset $checksumText
     Assert-WindowsExecutable $cliStaged $cliAsset
+    Assert-CLIVersion $cliStaged ($Tag -replace '^v', '')
     $cliTarget = Join-Path $cliDir "ega.exe"
     Install-Binary $cliStaged $cliTarget "ega.exe"
     Ok "已安装 $cliTarget"
@@ -258,6 +277,8 @@ try {
         Assert-WindowsExecutable $studioStaged $studioAsset
         $studioTarget = Join-Path $studioDir "ega-studio.exe"
         Install-Binary $studioStaged $studioTarget "ega-studio.exe"
+        # 与 CLI 共用发布标签，仅在桌面端安装成功后写入。
+        [System.IO.File]::WriteAllText((Join-Path $studioDir "VERSION"), "$Tag`n", [System.Text.UTF8Encoding]::new($false))
         Ok "已安装 $studioTarget"
     }
 } finally {
@@ -270,13 +291,6 @@ if ($NoModifyPath) {
 } else {
     Add-UserPath $cliDir
 }
-
-Step "安装验证"
-$verOut = (& (Join-Path $cliDir "ega.exe") version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0) {
-    Fail "运行 ega.exe version 失败：$verOut"
-}
-Ok $verOut
 
 Write-Host ""
 Write-Host "安装完成！" -ForegroundColor Green

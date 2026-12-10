@@ -263,7 +263,7 @@ func DownloadAndInstallSelfUpdate(opts SelfUpdateAssetOptions) error {
 		return fmt.Errorf("创建缓存目录失败：%w", err)
 	}
 
-	staged := filepath.Join(stageDir, opts.AssetName+".tmp")
+	staged := filepath.Join(stageDir, stagedAssetName(opts.AssetName))
 	_ = os.Remove(staged)
 	defer func() { _ = os.Remove(staged) }()
 
@@ -393,10 +393,33 @@ func verifyStagedCLIVersion(stagedPath, expectedVersion string) error {
 		return fmt.Errorf("新版本 CLI 冒烟校验失败：%w（%s）", err, strings.TrimSpace(out.String()))
 	}
 	output := strings.TrimSpace(out.String())
-	if expectedVersion != "" && !strings.Contains(output, expectedVersion) {
-		return fmt.Errorf("新版本 CLI 输出 %q 与目标版本 %s 不一致", output, expectedVersion)
+	return verifyCLIVersionOutput(output, expectedVersion)
+}
+
+func stagedAssetName(assetName string) string {
+	if strings.HasSuffix(strings.ToLower(assetName), ".exe") {
+		return assetName[:len(assetName)-4] + ".tmp.exe"
 	}
-	return nil
+	return assetName + ".tmp"
+}
+
+func verifyCLIVersionOutput(output, expectedVersion string) error {
+	trimmed := strings.TrimSpace(output)
+	if expectedVersion == "" {
+		if trimmed == "" {
+			return errors.New("新版本 CLI version 输出为空")
+		}
+		return nil
+	}
+	firstLine := strings.TrimSpace(strings.SplitN(trimmed, "\n", 2)[0])
+	if strings.HasPrefix(firstLine, "EGA ") {
+		for _, field := range strings.Fields(firstLine) {
+			if field == expectedVersion || field == "v"+expectedVersion {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("新版本 CLI 输出 %q 与目标版本 %s 不一致", output, expectedVersion)
 }
 
 func copyFile(src, dst string) error {
