@@ -24,6 +24,7 @@
 
 # Local development files and captured data
 /.scratch/
+/references/
 /.idea/
 /.vscode/
 /.zed/

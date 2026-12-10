@@ -64,6 +64,17 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 				return err
 			}
 
+			requiredCategories := make([]utils.ToolCategory, 0, 2)
+			if action != "flash" {
+				requiredCategories = append(requiredCategories, utils.ToolCategoryBuild)
+			}
+			if action != "build" {
+				requiredCategories = append(requiredCategories, utils.ToolCategoryFlash)
+			}
+			if err := utils.RequireTools(requiredCategories...); err != nil {
+				return err
+			}
+
 			if action != "flash" {
 				fmt.Println(utils.FormatStatus("INFO", "开始构建目标 "+selected+"（"+preset+"）"))
 				if err := utils.RunProcess("cmake", []string{"--preset", preset, root}, root); err != nil {

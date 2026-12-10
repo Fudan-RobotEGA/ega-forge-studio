@@ -310,6 +310,26 @@ try {
         Add-UserPath $cliDir
     }
 
+    Step "Check toolchain"
+    $prevErrorPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $cliTarget --no-update-check doctor --strict *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Ok "Firmware build toolchain is ready (run 'ega doctor' for details)"
+        } else {
+            Info "Firmware build toolchain is incomplete (does not affect 'ega' installation):"
+            & $cliTarget --no-update-check doctor
+            if ($LASTEXITCODE -ne 0) {
+                Info "Run 'ega doctor' anytime to check your firmware build and flash toolchain."
+            }
+        }
+    } catch {
+        Info "Run 'ega doctor' anytime to check your firmware build and flash toolchain."
+    } finally {
+        $ErrorActionPreference = $prevErrorPref
+    }
+
     Write-Host ""
     Write-Host "Installation complete!" -ForegroundColor Green
     Write-Host "  CLI    : $(Join-Path $cliDir 'ega.exe')"

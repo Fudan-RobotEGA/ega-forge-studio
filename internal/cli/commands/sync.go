@@ -63,6 +63,9 @@ func NewSyncCommand(settings *utils.Options, version string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := utils.RequireTools(utils.ToolCategorySync); err != nil {
+				return err
+			}
 			switch {
 			case continueMerge:
 				return continueUpdate(root)
@@ -163,7 +166,7 @@ func updateRemote(root string) (string, string, error) {
 			return remote, url, nil
 		}
 	}
-	return "", "", errors.New("找不到 upstream 或 origin。请先通过 `bash _tools/setup.bash --prepare` 配置更新源。")
+	return "", "", errors.New("找不到 upstream 或 origin 远程仓库，请先使用 `git remote add upstream <仓库地址>` 配置更新源。")
 }
 
 type versionTag struct {

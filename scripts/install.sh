@@ -280,6 +280,16 @@ else
     configure_shell_path
 fi
 
+step "Check toolchain"
+if "$TARGET_CLI" --no-update-check doctor --strict >/dev/null 2>&1; then
+    ok "Firmware build toolchain is ready (run 'ega doctor' for details)"
+else
+    info "Firmware build toolchain is incomplete (does not affect 'ega' installation):"
+    if ! "$TARGET_CLI" --no-update-check doctor; then
+        info "Run 'ega doctor' anytime to check your firmware build and flash toolchain."
+    fi
+fi
+
 printf "\nInstallation complete!\n"
 printf "  CLI : %s\n" "$TARGET_CLI"
 if [ -n "$PRIMARY_RC" ]; then
