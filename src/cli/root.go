@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -60,6 +61,7 @@ func newRootCommand(settings *utils.Options) *cobra.Command {
 	root.PersistentFlags().StringVar(&settings.Format, "format", "human", "输出格式：human、json 或 jsonl")
 	root.PersistentFlags().BoolVar(&settings.SkipUpdateCheck, "no-update-check", false, "本次跳过版本检查")
 	root.AddCommand(
+		commands.NewCompletionCommand(),
 		commands.NewVersionCommand(Version),
 		commands.NewSyncCommand(settings, Version),
 		commands.NewConfigCommand(settings),
@@ -71,5 +73,23 @@ func newRootCommand(settings *utils.Options) *cobra.Command {
 		commands.NewFirmwareCommand(settings),
 		commands.NewDoctorCommand(settings),
 	)
+	root.InitDefaultHelpCmd()
+	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(),
+		`Use "{{.CommandPath}} [command] --help" for more information about a command.`,
+		`运行 "{{.CommandPath}} [command] --help" 查看命令的详细说明。`))
+	localizeHelp(root)
 	return root
+}
+
+// localizeHelp 保留 Cobra 的帮助行为，仅替换命令和选项的说明。
+func localizeHelp(command *cobra.Command) {
+	command.InitDefaultHelpFlag()
+	command.Flags().Lookup("help").Usage = "帮助信息"
+	if command.Name() == "help" {
+		command.Short = "显示命令的帮助信息"
+		command.Long = "显示任意命令的帮助信息。\n运行 ega help [command] 查看指定命令的详细说明。"
+	}
+	for _, child := range command.Commands() {
+		localizeHelp(child)
+	}
 }

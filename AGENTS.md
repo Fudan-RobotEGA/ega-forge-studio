@@ -108,6 +108,7 @@ $json = @{ Replace = $replace } | ConvertTo-Json -Depth 4
 ## 六、语言风格与 Git 规范
 
 - **语言**：文档、代码注释、CLI 帮助与提示、Studio UI 文案均以**中文**为主；代码标识符遵循 Go / TypeScript 常规命名。
+- **CLI 文案原则**：操作说明、帮助描述和使用指引使用中文；专有名词、命令及参数名、配置键、数据类型、协议字段、状态标签和底层诊断信息保留原有英文。文案调整以清晰、自然和开发工具的使用习惯为准。
 - **Git 操作**：允许 Agent 执行常规 Git 操作（查看状态、分支、暂存、提交等）。
 - **Commit 规范**：保持英文 Conventional Commits 风格（如 `feat: ...`、`fix: ...`、`refactor: ...`、`docs: ...`、`test: ...`、`chore: ...`），单次提交聚焦单一主题。
 - **提交前检查**：确认 `git status` 无 `.temp/`、构建产物、Wails 生成文件或无关改动被误纳入提交。
