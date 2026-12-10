@@ -25,7 +25,7 @@ internal/
 studio/                 Wails 入口和桌面 Go 代码
   frontend/             Vue 前端及组件
 testdata/               跨包共享的 project 样例、golden 基线和 config 校验样例
-scripts/                预留目录，当前仅保留 .gitkeep
+scripts/                独立发布前自检脚本（preflight.*）与正式发版脚本（release.*）
 build/                  构建资源和最终二进制
 .temp/                  缓存、测试临时文件、前端输出和 Wails 打包工程（Git 忽略）
 ```
@@ -179,19 +179,36 @@ go test "-coverprofile=.temp/coverage.out" ./...
 
 ## 发布与版本
 
+本仓库通过根目录的 `VERSION` 与 `CHANGELOG.md` 独立管理版本与发布说明。
 CLI 版本由 `cmd/ega/main.go` 传入命令层，通过构建参数注入：
 
 ```powershell
-go build -trimpath -ldflags "-s -w -X main.Version=0.4.1" -o build/bin/ega.exe ./cmd/ega
+go build -trimpath -ldflags "-s -w -X main.Version=0.4.3" -o build/bin/ega.exe ./cmd/ega
 ```
 
-普通源码构建保留开发版本号；`testdata/project/VERSION` 记录测试样例来源。
-CLI 构建及 Release 资产统一命名为 Windows 的 `ega.exe`、Linux 的 `ega`，
-与固件 setup 脚本和更新服务保持一致。桌面资产仍为 `ega-studio.exe`。
-Release 标签继续与固件 `VERSION` 对齐。
+普通源码构建保留开发版本号；`testdata/project/VERSION` 仅记录测试样例来源。
+CLI 构建及 Release 资产统一命名为 Windows 的 `ega.exe`、Linux 的 `ega`（本地路径
+`build/bin/linux-amd64/ega`），桌面资产为 `ega-studio.exe`，与下游安装和更新逻辑保持一致。
 
-正式发布由固件仓库的 `_tools/release.ps1` / `_tools/release.bash` 维护；更新子模块时，
-需同步调整其中的源码路径和构建入口。
+### 发布流程
+
+1. 更新根目录 `VERSION`（`x.y.z`），并在 `CHANGELOG.md` 添加对应的 `## x.y.z` 条目，提交并合并到 `main`。
+2. 运行发布前自检（包含 `go mod verify`、`gofmt`、`go vet`、`go test`、Windows/Linux CLI 交叉编译、前端与 Windows 桌面端构建）：
+
+```powershell
+pwsh -NoProfile -File scripts/preflight.ps1
+# 或在 Bash 环境：bash scripts/preflight.sh
+```
+
+3. 预演或正式发布到 `Fudan-RobotEGA/ega-forge-studio`（会校验 `main` 分支干净、打标签、推送并创建 GitHub Release、验证公开匿名下载）：
+
+```powershell
+pwsh -NoProfile -File scripts/release.ps1 -DryRun
+pwsh -NoProfile -File scripts/release.ps1
+# 或在 Bash 环境：bash scripts/release.sh [--dry-run]
+```
+
+> 桌面端（`ega-studio.exe`）依赖 Windows Wails 环境，正式全量发版需在 Windows 上执行。
 
 ## 许可
 
