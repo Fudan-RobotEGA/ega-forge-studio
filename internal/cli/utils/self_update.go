@@ -489,7 +489,7 @@ func writeBody(body io.Reader, destination string) error {
 	return nil
 }
 
-// replaceExecutable 用 staged 覆盖 current；旧文件无法删除时保留为 .old。
+// replaceExecutable 用 staged 覆盖 current；旧文件若仍被当前进程占用则静默保留为 .old，待下次启动自动清理。
 func replaceExecutable(current, staged string) error {
 	backup := current + ".old"
 	_ = os.Remove(backup)
@@ -502,9 +502,7 @@ func replaceExecutable(current, staged string) error {
 		_ = os.Rename(backup, current)
 		return err
 	}
-	if err := os.Remove(backup); err != nil && !os.IsNotExist(err) {
-		fmt.Printf("旧的可执行文件仍被占用，保留为 %s，下次启动时将自动清理。\n", filepath.Base(backup))
-	}
+	_ = os.Remove(backup)
 	return nil
 }
 
