@@ -263,18 +263,10 @@ step "验证暂存 CLI"
 ver_out="$("$STAGED_CLI" version 2>&1)" || die "运行暂存 CLI version 失败：$ver_out"
 ver_first="$(printf '%s\n' "$ver_out" | head -n 1 | tr -d '\r')"
 expected_ver="${TAG#v}"
-matched=0
-case "$ver_first" in
-    "EGA "*)
-        for tok in $ver_first; do
-            if [ "$tok" = "$expected_ver" ] || [ "$tok" = "v$expected_ver" ]; then
-                matched=1
-                break
-            fi
-        done
-        ;;
+case " $ver_first " in
+    " EGA "*" $expected_ver "*|" EGA "*" v$expected_ver "*) ;;
+    *) die "暂存 CLI 版本与目标版本 ${expected_ver} 不一致：$ver_out" ;;
 esac
-[ "$matched" -eq 1 ] || die "暂存 CLI 版本与目标版本 ${expected_ver} 不一致：$ver_out"
 ok "$ver_first"
 
 TARGET_CLI="$CLI_DIR/ega"
