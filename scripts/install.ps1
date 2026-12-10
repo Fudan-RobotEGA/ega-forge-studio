@@ -1,4 +1,4 @@
-﻿# EGA Forge Studio Windows 一键安装脚本（兼容 PowerShell 5.1 与 PowerShell 7+）
+# EGA Forge Studio Windows 一键安装脚本（兼容 PowerShell 5.1 与 PowerShell 7+）
 #
 # 一行安装：
 #   irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
@@ -45,11 +45,13 @@ Usage:
 '@
 }
 
-if ($Help) { Show-Usage; exit 0 }
+if ($Help) {
+    Show-Usage
+    if ($PSCommandPath) { exit 0 } else { return }
+}
 
 function Fail([string]$Message) {
-    Write-Host "错误：$Message" -ForegroundColor Red
-    exit 1
+    throw [System.Exception]::new($Message)
 }
 
 function Step([string]$Text) {
@@ -218,84 +220,89 @@ function Add-UserPath([string]$Directory) {
     }
 }
 
-# 架构校验（当前 Windows 发布目标为 amd64）。
-$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-if (-not [Environment]::Is64BitOperatingSystem -or $arch -ne "AMD64") {
-    Fail "当前仅提供 Windows amd64 资产，检测到系统架构：$arch"
-}
-
-$egaHome = if ($env:EGA_HOME) { $env:EGA_HOME } else { Join-Path $HOME ".ega" }
-$cliDir = Join-Path $egaHome "cli"
-$cliCache = Join-Path $cliDir "cache"
-$studioDir = Join-Path $egaHome "studio"
-$studioCache = Join-Path $studioDir "cache"
-New-Item -ItemType Directory -Force -Path $cliCache | Out-Null
-if (-not $CliOnly) {
-    New-Item -ItemType Directory -Force -Path $studioCache | Out-Null
-}
-
-Step "确定安装版本"
-if ($Version) {
-    $Tag = if ($Version.StartsWith("v")) { $Version.Trim() } else { "v$($Version.Trim())" }
-} else {
-    $Tag = Get-LatestTag
-}
-Ok "目标版本：$Tag"
-
-$checksumFile = Join-Path $cliCache "checksums.txt"
-$cliStaged = Join-Path $cliCache "ega-windows-amd64.tmp.exe"
-$studioStaged = Join-Path $studioCache "ega-studio-windows-amd64.exe.tmp"
-
 try {
-    Step "下载校验清单"
-    $checksumUrl = "$ReleaseBase/$Tag/checksums.txt"
-    Info $checksumUrl
-    Invoke-Download $checksumUrl $checksumFile
-    $checksumText = [System.IO.File]::ReadAllText($checksumFile, [System.Text.UTF8Encoding]::new($false))
-    Ok "checksums.txt 已就绪"
-
-    Step "安装 ega CLI"
-    $cliAsset = "ega-windows-amd64.exe"
-    $cliUrl = "$ReleaseBase/$Tag/$cliAsset"
-    Info $cliUrl
-    Invoke-Download $cliUrl $cliStaged
-    Assert-Checksum $cliStaged $cliAsset $checksumText
-    Assert-WindowsExecutable $cliStaged $cliAsset
-    Assert-CLIVersion $cliStaged ($Tag -replace '^v', '')
-    $cliTarget = Join-Path $cliDir "ega.exe"
-    Install-Binary $cliStaged $cliTarget "ega.exe"
-    Ok "已安装 $cliTarget"
-
-    if (-not $CliOnly) {
-        Step "安装 EGA Studio 桌面端"
-        $studioAsset = "ega-studio-windows-amd64.exe"
-        $studioUrl = "$ReleaseBase/$Tag/$studioAsset"
-        Info $studioUrl
-        Invoke-Download $studioUrl $studioStaged
-        Assert-Checksum $studioStaged $studioAsset $checksumText
-        Assert-WindowsExecutable $studioStaged $studioAsset
-        $studioTarget = Join-Path $studioDir "ega-studio.exe"
-        Install-Binary $studioStaged $studioTarget "ega-studio.exe"
-        # 与 CLI 共用发布标签，仅在桌面端安装成功后写入。
-        [System.IO.File]::WriteAllText((Join-Path $studioDir "VERSION"), "$Tag`n", [System.Text.UTF8Encoding]::new($false))
-        Ok "已安装 $studioTarget"
+    # 架构校验（当前 Windows 发布目标为 amd64）。
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if (-not [Environment]::Is64BitOperatingSystem -or $arch -ne "AMD64") {
+        Fail "当前仅提供 Windows amd64 资产，检测到系统架构：$arch"
     }
-} finally {
-    Remove-Item -LiteralPath $checksumFile, $cliStaged, $studioStaged -Force -ErrorAction SilentlyContinue
-}
 
-Step "配置环境变量"
-if ($NoModifyPath) {
-    Info "已跳过修改 Path（-NoModifyPath / EGA_NO_MODIFY_PATH=1）"
-} else {
-    Add-UserPath $cliDir
-}
+    $egaHome = if ($env:EGA_HOME) { $env:EGA_HOME } else { Join-Path $HOME ".ega" }
+    $cliDir = Join-Path $egaHome "cli"
+    $cliCache = Join-Path $cliDir "cache"
+    $studioDir = Join-Path $egaHome "studio"
+    $studioCache = Join-Path $studioDir "cache"
+    New-Item -ItemType Directory -Force -Path $cliCache | Out-Null
+    if (-not $CliOnly) {
+        New-Item -ItemType Directory -Force -Path $studioCache | Out-Null
+    }
 
-Write-Host ""
-Write-Host "安装完成！" -ForegroundColor Green
-Write-Host "  CLI    : $(Join-Path $cliDir 'ega.exe')"
-if (-not $CliOnly) {
-    Write-Host "  Studio : $(Join-Path $studioDir 'ega-studio.exe')"
+    Step "确定安装版本"
+    if ($Version) {
+        $Tag = if ($Version.StartsWith("v")) { $Version.Trim() } else { "v$($Version.Trim())" }
+    } else {
+        $Tag = Get-LatestTag
+    }
+    Ok "目标版本：$Tag"
+
+    $checksumFile = Join-Path $cliCache "checksums.txt"
+    $cliStaged = Join-Path $cliCache "ega-windows-amd64.tmp.exe"
+    $studioStaged = Join-Path $studioCache "ega-studio-windows-amd64.exe.tmp"
+
+    try {
+        Step "下载校验清单"
+        $checksumUrl = "$ReleaseBase/$Tag/checksums.txt"
+        Info $checksumUrl
+        Invoke-Download $checksumUrl $checksumFile
+        $checksumText = [System.IO.File]::ReadAllText($checksumFile, [System.Text.UTF8Encoding]::new($false))
+        Ok "checksums.txt 已就绪"
+
+        Step "安装 ega CLI"
+        $cliAsset = "ega-windows-amd64.exe"
+        $cliUrl = "$ReleaseBase/$Tag/$cliAsset"
+        Info $cliUrl
+        Invoke-Download $cliUrl $cliStaged
+        Assert-Checksum $cliStaged $cliAsset $checksumText
+        Assert-WindowsExecutable $cliStaged $cliAsset
+        Assert-CLIVersion $cliStaged ($Tag -replace '^v', '')
+        $cliTarget = Join-Path $cliDir "ega.exe"
+        Install-Binary $cliStaged $cliTarget "ega.exe"
+        Ok "已安装 $cliTarget"
+
+        if (-not $CliOnly) {
+            Step "安装 EGA Studio 桌面端"
+            $studioAsset = "ega-studio-windows-amd64.exe"
+            $studioUrl = "$ReleaseBase/$Tag/$studioAsset"
+            Info $studioUrl
+            Invoke-Download $studioUrl $studioStaged
+            Assert-Checksum $studioStaged $studioAsset $checksumText
+            Assert-WindowsExecutable $studioStaged $studioAsset
+            $studioTarget = Join-Path $studioDir "ega-studio.exe"
+            Install-Binary $studioStaged $studioTarget "ega-studio.exe"
+            # 与 CLI 共用发布标签，仅在桌面端安装成功后写入。
+            [System.IO.File]::WriteAllText((Join-Path $studioDir "VERSION"), "$Tag`n", [System.Text.UTF8Encoding]::new($false))
+            Ok "已安装 $studioTarget"
+        }
+    } finally {
+        Remove-Item -LiteralPath $checksumFile, $cliStaged, $studioStaged -Force -ErrorAction SilentlyContinue
+    }
+
+    Step "配置环境变量"
+    if ($NoModifyPath) {
+        Info "已跳过修改 Path（-NoModifyPath / EGA_NO_MODIFY_PATH=1）"
+    } else {
+        Add-UserPath $cliDir
+    }
+
+    Write-Host ""
+    Write-Host "安装完成！" -ForegroundColor Green
+    Write-Host "  CLI    : $(Join-Path $cliDir 'ega.exe')"
+    if (-not $CliOnly) {
+        Write-Host "  Studio : $(Join-Path $studioDir 'ega-studio.exe')"
+    }
+    Write-Host ""
+    Write-Host "当前终端已可直接运行 ega；其他已打开的终端请重开窗口后生效。"
+} catch {
+    Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
+    if ($PSCommandPath) { exit 1 }
 }
-Write-Host ""
-Write-Host "当前终端已可直接运行 ega；其他已打开的终端请重开窗口后生效。"
