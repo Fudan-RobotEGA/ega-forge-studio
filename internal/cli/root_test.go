@@ -14,7 +14,7 @@ const testVersion = "0.1.2-dev"
 func TestRootCommandRegistration(t *testing.T) {
 	root := newRootCommand(&utils.Options{}, testVersion)
 	for _, path := range [][]string{
-		{"version"}, {"sync"}, {"config"}, {"generated"}, {"device"},
+		{"version"}, {"update"}, {"sync"}, {"config"}, {"generated"}, {"device"},
 		{"debug"}, {"var"}, {"bench"}, {"firmware"}, {"doctor"},
 		{"device", "ports"}, {"debug", "monitor"}, {"debug", "send"}, {"debug", "record"},
 		{"bench", "run"}, {"bench", "report"}, {"firmware", "deploy"},
@@ -49,10 +49,22 @@ func TestSyncCommandHelp(t *testing.T) {
 	}
 }
 
-func TestRootCommandRejectsOldUpdateName(t *testing.T) {
+func TestUpdateCommandHelp(t *testing.T) {
 	root := newRootCommand(&utils.Options{}, testVersion)
-	if _, _, err := root.Find([]string{"update"}); err == nil {
-		t.Fatal("旧 update 命令仍被注册")
+	var output bytes.Buffer
+	root.SetOut(&output)
+	root.SetErr(&output)
+	root.SetArgs([]string{"update", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	help := output.String()
+	for _, text := range []string{
+		"ega update [version]", "--check", "--cli-only", "--studio", "--force",
+	} {
+		if !strings.Contains(help, text) {
+			t.Errorf("update 帮助缺少 %q：\n%s", text, help)
+		}
 	}
 }
 

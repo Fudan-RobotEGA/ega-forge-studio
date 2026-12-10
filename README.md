@@ -32,6 +32,18 @@ curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/do
 默认安装到 `~/.ega/cli/ega`，并自动写入 `~/.bashrc` 或 `~/.zshrc`。支持环境变量：
 `EGA_VERSION=v0.4.3`、`EGA_HOME`、`EGA_NO_MODIFY_PATH=1`。
 
+### 自我更新
+
+安装后可在任意目录通过 `ega update` 自我更新：
+
+```powershell
+ega update              # 更新到最新正式版（若已安装 EGA Studio 桌面端会一并更新）
+ega update --check      # 仅检查是否有新版本
+ega update v0.4.3       # 切换到指定版本
+ega update --cli-only   # 仅更新 CLI
+ega update --studio     # 同时安装或更新 Windows 桌面端
+```
+
 ## 项目结构
 
 ```text

@@ -14,6 +14,7 @@ import (
 
 // Execute 运行 CLI，version 为构建版本，返回进程退出码。
 func Execute(version string) int {
+	utils.CleanupOldExecutable()
 	settings := &utils.Options{}
 	executed, err := newRootCommand(settings, version).ExecuteC()
 	if err != nil {
@@ -35,7 +36,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "sync", "help", "completion":
+		case "sync", "update", "help", "completion":
 			return
 		}
 	}
@@ -60,6 +61,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 	root.AddCommand(
 		commands.NewCompletionCommand(),
 		commands.NewVersionCommand(version),
+		commands.NewUpdateCommand(version),
 		commands.NewSyncCommand(settings, version),
 		commands.NewConfigCommand(settings),
 		commands.NewGeneratedCommand(settings),
