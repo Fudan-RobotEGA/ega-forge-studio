@@ -1,9 +1,9 @@
 # Frontend dependencies; generated assets are staged in .temp/.
-/src/studio/frontend/node_modules/
-/src/studio/frontend/wailsjs/
-/src/studio/frontend/package.json.md5
-/src/studio/frontend/dist/*
-!/src/studio/frontend/dist/.gitkeep
+/studio/frontend/node_modules/
+/studio/frontend/wailsjs/
+/studio/frontend/package.json.md5
+/studio/frontend/dist/*
+!/studio/frontend/dist/.gitkeep
 
 # Entire build directory and other executable outputs.
 /build/

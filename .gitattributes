@@ -17,7 +17,7 @@ go.sum text eol=lf
 *.cmd text eol=crlf
 
 # Byte-exact test fixtures and generator snapshots.
-tests/data/** text eol=lf
+testdata/** text eol=lf
 
 *.png binary
 *.ico binary

@@ -42,53 +42,26 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: src/studio/frontend/package-lock.json
+          cache-dependency-path: studio/frontend/package-lock.json
 
       # Test the source-only checkout before generating frontend or Wails assets.
       - name: Verify Go dependencies
         run: go mod verify
       - name: Check Go formatting
         run: |
-          $files = Get-ChildItem src,tests -Recurse -Filter *.go -File
+          $files = Get-ChildItem cmd,internal,studio -Recurse -Filter *.go -File
           $unformatted = gofmt -l ($files | ForEach-Object { $_.FullName })
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($unformatted) { $unformatted; exit 1 }
-      - name: Prepare centralized tests
-        run: |
-          $repo = $env:GITHUB_WORKSPACE
-          $replace = @{}
-          $testFiles = @(Get-ChildItem tests -Recurse -File -Filter '*_test.go')
-          if ($testFiles.Count -eq 0) { throw 'No centralized Go tests found.' }
-          foreach ($file in $testFiles) {
-            $module = $file.Directory.Name
-            if ($module -eq 'cli') {
-              $package = [regex]::Match([IO.File]::ReadAllText($file.FullName), '(?m)^package\s+(\w+)\b').Groups[1].Value
-              $source = switch ($package) {
-                'main' { 'src/cli' }
-                'commands' { 'src/cli/commands' }
-                'utils' { 'src/cli/utils' }
-                default { throw "Unknown CLI test package: $package" }
-              }
-            } else {
-              $source = if ($module -eq 'studio') { 'src/studio' } else { "src/core/$module" }
-            }
-            $sourceDir = Join-Path $repo $source
-            if (!(Test-Path $sourceDir -PathType Container)) { throw "Unknown source directory: $source" }
-            $virtual = Join-Path $sourceDir $file.Name
-            if ((Test-Path $virtual) -or $replace.ContainsKey($virtual)) { throw "Conflicting test path: $virtual" }
-            $replace[$virtual] = $file.FullName
-            $replace[$file.FullName] = ''
-          }
-          @{ Replace = $replace } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM .temp/test-overlay.json
-      - name: Vet Go including centralized tests
-        run: go vet "-overlay=.temp/test-overlay.json" ./src/...
+      - name: Vet Go
+        run: go vet ./...
       - name: Test standalone checkout
-        run: go test "-overlay=.temp/test-overlay.json" ./src/...
+        run: go test ./...
 
       - name: Install frontend dependencies
-        run: npm --prefix src/studio/frontend ci
+        run: npm --prefix studio/frontend ci
       - name: Build frontend and check types
-        run: npm --prefix src/studio/frontend run build
+        run: npm --prefix studio/frontend run build
       - name: Install matching Wails CLI
         run: |
           $version = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2
@@ -96,15 +69,17 @@ jobs:
           go install "github.com/wailsapp/wails/v2/cmd/wails@$version"
           exit $LASTEXITCODE
       - name: Build Windows CLI
-        run: go build -trimpath -o build/bin/ega.exe ./src/cli
+        run: go build -trimpath -o build/bin/ega.exe ./cmd/ega
       - name: Build Windows desktop app
         run: |
           $stage = Join-Path $env:GITHUB_WORKSPACE '.temp/studio'
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-          New-Item -ItemType Directory -Force "$stage/src", "$stage/frontend", "$stage/build" | Out-Null
-          Copy-Item go.mod, go.sum $stage
-          Copy-Item src/studio/*.go, src/studio/wails.json $stage
-          Copy-Item src/core "$stage/src/core" -Recurse
+          New-Item -ItemType Directory -Force "$stage/frontend", "$stage/build" | Out-Null
+          Copy-Item go.mod, go.sum, studio/wails.json $stage
+          Get-ChildItem studio -File -Filter '*.go' |
+            Where-Object { $_.Name -notlike '*_test.go' } |
+            Copy-Item -Destination $stage
+          Copy-Item internal "$stage/internal" -Recurse -Exclude '*_test.go'
           Copy-Item .temp/frontend "$stage/frontend/dist" -Recurse
           Copy-Item build/appicon.png "$stage/build"
           Copy-Item build/windows "$stage/build/windows" -Recurse
@@ -123,7 +98,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           New-Item -ItemType Directory -Force build/bin/linux-amd64 | Out-Null
-          go build -trimpath -o build/bin/linux-amd64/ega ./src/cli
+          go build -trimpath -o build/bin/linux-amd64/ega ./cmd/ega
           exit $LASTEXITCODE
       - name: Check tracked files stayed unchanged
         run: git diff --exit-code
