@@ -17,6 +17,23 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - name: Initialize temporary directories
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          $paths = @{
+            TEMP = '.temp/tmp'
+            TMP = '.temp/tmp'
+            TMPDIR = '.temp/tmp'
+            GOTMPDIR = '.temp/tmp'
+            GOCACHE = '.temp/go-cache'
+            npm_config_cache = '.temp/npm-cache'
+          }
+          foreach ($entry in $paths.GetEnumerator()) {
+            $path = Join-Path $repo $entry.Value
+            New-Item -ItemType Directory -Force $path | Out-Null
+            "$($entry.Key)=$path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          New-Item -ItemType Directory -Force build/bin | Out-Null
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -25,40 +42,88 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: src/studio/frontend/package-lock.json
 
-      # Run before npm/Wails generate any assets: a source-only checkout must pass.
+      # Test the source-only checkout before generating frontend or Wails assets.
       - name: Verify Go dependencies
         run: go mod verify
       - name: Check Go formatting
         run: |
-          $files = @(Get-ChildItem -File *.go; Get-ChildItem cmd,internal -Recurse -Filter *.go -File)
+          $files = Get-ChildItem src,tests -Recurse -Filter *.go -File
           $unformatted = gofmt -l ($files | ForEach-Object { $_.FullName })
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($unformatted) { $unformatted; exit 1 }
-      - name: Vet Go
-        run: go vet ./...
+      - name: Prepare centralized tests
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          $replace = @{}
+          $testFiles = @(Get-ChildItem tests -Recurse -File -Filter '*_test.go')
+          if ($testFiles.Count -eq 0) { throw 'No centralized Go tests found.' }
+          foreach ($file in $testFiles) {
+            $module = $file.Directory.Name
+            if ($module -eq 'cli') {
+              $package = [regex]::Match([IO.File]::ReadAllText($file.FullName), '(?m)^package\s+(\w+)\b').Groups[1].Value
+              $source = switch ($package) {
+                'main' { 'src/cli' }
+                'commands' { 'src/cli/commands' }
+                'utils' { 'src/cli/utils' }
+                default { throw "Unknown CLI test package: $package" }
+              }
+            } else {
+              $source = if ($module -eq 'studio') { 'src/studio' } else { "src/core/$module" }
+            }
+            $sourceDir = Join-Path $repo $source
+            if (!(Test-Path $sourceDir -PathType Container)) { throw "Unknown source directory: $source" }
+            $virtual = Join-Path $sourceDir $file.Name
+            if ((Test-Path $virtual) -or $replace.ContainsKey($virtual)) { throw "Conflicting test path: $virtual" }
+            $replace[$virtual] = $file.FullName
+            $replace[$file.FullName] = ''
+          }
+          @{ Replace = $replace } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM .temp/test-overlay.json
+      - name: Vet Go including centralized tests
+        run: go vet "-overlay=.temp/test-overlay.json" ./src/...
       - name: Test standalone checkout
-        run: go test ./...
+        run: go test "-overlay=.temp/test-overlay.json" ./src/...
 
       - name: Install frontend dependencies
-        run: npm --prefix frontend ci
+        run: npm --prefix src/studio/frontend ci
       - name: Build frontend and check types
-        run: npm --prefix frontend run build
+        run: npm --prefix src/studio/frontend run build
       - name: Install matching Wails CLI
         run: |
           $version = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go install "github.com/wailsapp/wails/v2/cmd/wails@$version"
-      - name: Build Windows desktop app
-        run: wails build -clean
+          exit $LASTEXITCODE
       - name: Build Windows CLI
-        run: go build -trimpath -o build/bin/ega.exe ./cmd/ega
+        run: go build -trimpath -o build/bin/ega.exe ./src/cli
+      - name: Build Windows desktop app
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE '.temp/studio'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force "$stage/src", "$stage/frontend", "$stage/build" | Out-Null
+          Copy-Item go.mod, go.sum $stage
+          Copy-Item src/studio/*.go, src/studio/wails.json $stage
+          Copy-Item src/core "$stage/src/core" -Recurse
+          Copy-Item .temp/frontend "$stage/frontend/dist" -Recurse
+          Copy-Item build/appicon.png "$stage/build"
+          Copy-Item build/windows "$stage/build/windows" -Recurse
+          Push-Location $stage
+          try {
+            wails build -s -m -nosyncgomod -nocolour
+            if ($LASTEXITCODE -ne 0) { throw 'Wails build failed.' }
+          } finally {
+            Pop-Location
+          }
+          Copy-Item "$stage/build/bin/ega-studio.exe" build/bin/ega-studio.exe -Force
       - name: Build Linux amd64 CLI
         env:
           GOOS: linux
           GOARCH: amd64
           CGO_ENABLED: '0'
-        run: go build -trimpath -o build/bin/ega ./cmd/ega
+        run: |
+          New-Item -ItemType Directory -Force build/bin/linux-amd64 | Out-Null
+          go build -trimpath -o build/bin/linux-amd64/ega ./src/cli
+          exit $LASTEXITCODE
       - name: Check tracked files stayed unchanged
         run: git diff --exit-code
