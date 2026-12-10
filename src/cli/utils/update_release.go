@@ -1,6 +1,6 @@
 package utils
 
-// update_release.go 让 ega update 在合并完成后直接安装官方 Release 的 CLI。
+// update_release.go 让 ega sync 在合并完成后直接安装官方 Release 的 CLI。
 //
 // 用户端不需要 Go 工具链和 gh：更新只下载与目标标签对应的发布资产（Windows 为
 // ega.exe，Linux 为 ega）。二进制先取公开分发包 Fudan-RobotEGA/ega-forge-studio，

@@ -37,7 +37,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "update", "help", "completion":
+		case "sync", "help", "completion":
 			return
 		}
 	}
@@ -61,7 +61,7 @@ func newRootCommand(settings *utils.Options) *cobra.Command {
 	root.PersistentFlags().BoolVar(&settings.SkipUpdateCheck, "no-update-check", false, "本次跳过版本检查")
 	root.AddCommand(
 		commands.NewVersionCommand(Version),
-		commands.NewUpdateCommand(settings, Version),
+		commands.NewSyncCommand(settings, Version),
 		commands.NewConfigCommand(settings),
 		commands.NewGeneratedCommand(settings),
 		commands.NewDeviceCommand(settings),

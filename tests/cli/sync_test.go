@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"egaforge/studio/src/cli/utils"
 )
 
 func initUpdateRepoTools(t *testing.T) {
@@ -138,6 +140,31 @@ func TestParseVersionTag(t *testing.T) {
 	}
 }
 
+func TestSyncCommandMergesRequestedVersion(t *testing.T) {
+	project, upstream := newUpdateFixture(t)
+	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
+	publishUpdate(t, upstream, "v0.3.0\n", "v0.3.0")
+
+	command := NewSyncCommand(&utils.Options{Root: project}, "0.1.0")
+	command.SetArgs([]string{"v0.2.0", "--yes"})
+	if err := command.Execute(); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if content := readRepoToolsFile(t, project, "a.txt"); content != "v0.2.0\n" {
+		t.Fatalf("sync 应合并指定版本，实际内容 %q", content)
+	}
+}
+
+func TestSyncCommandRejectsConflictingOptions(t *testing.T) {
+	command := NewSyncCommand(&utils.Options{}, "0.1.0")
+	command.SilenceUsage = true
+	command.SilenceErrors = true
+	command.SetArgs([]string{"--continue", "--abort"})
+	if err := command.Execute(); err == nil || !strings.Contains(err.Error(), "--continue 和 --abort") {
+		t.Fatalf("期望互斥参数错误，实际 %v", err)
+	}
+}
+
 func TestUpdateProjectFastForwards(t *testing.T) {
 	project, upstream := newUpdateFixture(t)
 	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
@@ -192,7 +219,7 @@ func TestUpdateProjectConflictReportsContinueAndAbort(t *testing.T) {
 	if !updateStateExists(t, project) {
 		t.Fatal("冲突后应保留状态文件，供 --continue 复用")
 	}
-	if err := continueUpdate(project); err == nil || !strings.Contains(err.Error(), "仍有未解决的冲突文件") {
+	if err := continueUpdate(project); err == nil || !strings.Contains(err.Error(), "仍有未解决的冲突文件") || !strings.Contains(err.Error(), "ega sync --continue") {
 		t.Fatalf("期望未解决冲突提示，实际 %v", err)
 	}
 }
@@ -260,8 +287,8 @@ func TestUpdateCheckWritesCacheOncePerInterval(t *testing.T) {
 	os.Stderr = original
 	message, _ := io.ReadAll(reader)
 	_ = reader.Close()
-	if !strings.Contains(string(message), "有新版本 v0.2.0") {
-		t.Fatalf("应在 stderr 提示新版本，实际 %q", string(message))
+	if !strings.Contains(string(message), "有新版本 v0.2.0") || !strings.Contains(string(message), "ega sync") {
+		t.Fatalf("应在 stderr 提示新版本及 sync 命令，实际 %q", string(message))
 	}
 
 	data, err := os.ReadFile(file)

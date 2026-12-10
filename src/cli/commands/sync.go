@@ -1,6 +1,6 @@
 package commands
 
-// update.go 实现 ega update：把官方稳定版本合并到当前分支。
+// sync.go 实现 ega sync：把 Forge 官方稳定版本合并到当前分支。
 //
 // 行为与旧 TypeScript 版（已随 _tools/host 删除）的 updater.ts 对齐：工作区必须干净、优先使用 upstream 远程、
 // 只接受 vMAJOR.MINOR.PATCH 标签、合并前保存 backup ref、冲突后由 --continue /
@@ -47,20 +47,20 @@ const (
 // installCLIAfterUpdate 是更新成功后的安装步骤，测试可替换以保持离线。
 var installCLIAfterUpdate = utils.InstallCLIAfterUpdate
 
-// NewUpdateCommand 创建项目更新命令，version 为当前 CLI 的构建版本。
-func NewUpdateCommand(settings *utils.Options, version string) *cobra.Command {
+// NewSyncCommand 创建项目同步命令，version 为当前 CLI 的构建版本。
+func NewSyncCommand(settings *utils.Options, version string) *cobra.Command {
 	var yes bool
 	var continueMerge bool
 	var abort bool
 	command := &cobra.Command{
-		Use:   "update [version]",
-		Short: "检查并将官方稳定版本合并到当前分支",
+		Use:   "sync [version]",
+		Short: "将 Forge 官方稳定版本合并到当前分支",
 		Args:  cobra.MaximumNArgs(1),
 		Example: strings.Join([]string{
-			"  ega update",
-			"  ega update v0.2.0",
-			"  ega update --continue",
-			"  ega update --abort",
+			"  ega sync",
+			"  ega sync v0.2.0",
+			"  ega sync --continue",
+			"  ega sync --abort",
 		}, "\n"),
 		RunE: func(_ *cobra.Command, arguments []string) error {
 			if continueMerge && abort {
@@ -320,7 +320,7 @@ func CheckForUpdate(root, currentVersion string) {
 	current, currentOK := parseVersionTag(currentVersion)
 	available, availableOK := parseVersionTag(latest)
 	if currentOK && availableOK && compareVersionTags(available, current) > 0 {
-		fmt.Fprintf(os.Stderr, "\nEGA Forge 有新版本 %s（当前 %s）。运行 ega update 查看并合并更新。\n", latest, currentVersion)
+		fmt.Fprintf(os.Stderr, "\nEGA Forge 有新版本 %s（当前 %s）。运行 ega sync 查看并合并更新。\n", latest, currentVersion)
 	}
 }
 
@@ -354,7 +354,7 @@ func stdinIsTTY() bool {
 
 func promptToUpdate(tag, current string) (bool, error) {
 	if !stdinIsTTY() || !utils.StdoutIsTTY() {
-		return false, errors.New("非交互终端请使用 `ega update --yes` 确认合并。")
+		return false, errors.New("非交互终端请使用 `ega sync --yes` 确认合并。")
 	}
 	fmt.Printf("将 %s 合并到当前分支（当前版本 %s）。继续？[y/N] ", tag, current)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -415,7 +415,7 @@ func updateProject(root, currentVersion string, yes bool, requestedVersion strin
 		return err
 	}
 	if pending {
-		return errors.New("当前已有未完成的合并，请先运行 `ega update --continue` 或 `ega update --abort`。")
+		return errors.New("当前已有未完成的合并，请先运行 `ega sync --continue` 或 `ega sync --abort`。")
 	}
 	remote, url, err := updateRemote(root)
 	if err != nil {
@@ -501,7 +501,7 @@ func updateProject(root, currentVersion string, yes bool, requestedVersion strin
 		}
 		return errors.New(message)
 	}
-	fmt.Fprintf(os.Stderr, "更新遇到冲突。原分支的更新前版本保存在 %s。解决冲突并暂存后运行 ega update --continue 完成；放弃则运行 ega update --abort。\n", backup)
+	fmt.Fprintf(os.Stderr, "更新遇到冲突。原分支的更新前版本保存在 %s。解决冲突并暂存后运行 ega sync --continue 完成；放弃则运行 ega sync --abort。\n", backup)
 	return errors.New("更新尚未完成，仓库处于 Git 合并冲突状态。")
 }
 
@@ -518,7 +518,7 @@ func continueUpdate(root string) error {
 		return err
 	}
 	if unresolved != "" {
-		return fmt.Errorf("仍有未解决的冲突文件：\n%s\n解决后暂存这些文件，再运行 ega update --continue。", unresolved)
+		return fmt.Errorf("仍有未解决的冲突文件：\n%s\n解决后暂存这些文件，再运行 ega sync --continue。", unresolved)
 	}
 	if _, err := gitText(root, "-c", "core.editor=true", "merge", "--continue"); err != nil {
 		return err

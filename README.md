@@ -129,6 +129,17 @@ try { & $studio --demo } finally { Pop-Location }
 `--demo` 使用工程的遥测配置产生演示数据。
 离线样例位于 `tests/data/project/`，需要编辑、生成或运行实验时，先复制到 `.temp/`。
 
+使用 `ega sync [version]` 将 Forge 官方稳定版本合并到当前分支；省略版本时选择最新稳定版本。
+该命令优先使用 `upstream`，其次使用 `origin`，要求工作区干净，并在合并前保存备份。
+合并完成后安装对应版本的 CLI。
+
+```powershell
+./build/bin/ega.exe --root $forge sync
+./build/bin/ega.exe --root $forge sync v0.4.1
+./build/bin/ega.exe --root $forge sync --continue  # 解决冲突并暂存后完成合并
+./build/bin/ega.exe --root $forge sync --abort     # 放弃合并并恢复原状态
+```
+
 ## 测试与检查
 
 测试代码集中存放于 `tests/<模块>/`，保留原有包内测试和私有函数断言。
