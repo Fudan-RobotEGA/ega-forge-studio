@@ -8,7 +8,6 @@
 #   $env:EGA_CLI_ONLY = "1"          仅安装 CLI，跳过桌面端 ega-studio
 #   $env:EGA_HOME = "C:\path\.ega"   自定义安装根目录（默认 $HOME\.ega）
 #   $env:EGA_NO_MODIFY_PATH = "1"    不修改用户环境变量 Path
-[CmdletBinding()]
 param(
     [string]$Version = "",
     [switch]$CliOnly,
