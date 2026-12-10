@@ -15,6 +15,8 @@ ASSET_NAMES=(
     ega-darwin-arm64
     ega-studio-windows-amd64.exe
     checksums.txt
+    install.ps1
+    install.sh
 )
 ASSET_PATHS=(
     build/bin/ega-windows-amd64.exe
@@ -22,6 +24,8 @@ ASSET_PATHS=(
     build/bin/ega-darwin-arm64
     build/bin/ega-studio-windows-amd64.exe
     build/bin/checksums.txt
+    scripts/install.ps1
+    scripts/install.sh
 )
 TAG=""
 SKIP_PREFLIGHT=0
@@ -150,7 +154,9 @@ if (( ! DRY_RUN || SKIP_PREFLIGHT )); then
         [[ -f "${path}" && -s "${path}" ]] || die "缺少或为空：${path}；preflight 会在 build/bin/ 下构建它"
     done
     for name in "${ASSET_NAMES[@]}"; do
-        [[ "$name" == "checksums.txt" ]] && continue
+        case "$name" in
+            checksums.txt|install.ps1|install.sh) continue ;;
+        esac
         grep -Eq "^[0-9a-f]{64}  ${name}$" build/bin/checksums.txt || die "build/bin/checksums.txt 缺少 ${name} 的 SHA-256 记录；请重新运行 preflight"
     done
 fi

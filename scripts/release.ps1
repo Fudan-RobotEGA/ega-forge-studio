@@ -21,6 +21,8 @@ $Assets = @(
     @{ Name = "ega-darwin-arm64"; Path = "build/bin/ega-darwin-arm64" }
     @{ Name = "ega-studio-windows-amd64.exe"; Path = "build/bin/ega-studio-windows-amd64.exe" }
     @{ Name = "checksums.txt"; Path = "build/bin/checksums.txt" }
+    @{ Name = "install.ps1"; Path = "scripts/install.ps1" }
+    @{ Name = "install.sh"; Path = "scripts/install.sh" }
 )
 
 function Show-Usage {
@@ -187,7 +189,7 @@ try {
     if (-not $DryRun -or $SkipPreflight) {
         $checksumText = Get-Content -LiteralPath "build/bin/checksums.txt" -Raw
         foreach ($asset in $Assets) {
-            if ($asset.Name -eq "checksums.txt") { continue }
+            if ($asset.Name -in @("checksums.txt", "install.ps1", "install.sh")) { continue }
             if ($checksumText -notmatch ("(?m)^[0-9a-f]{64}  " + [regex]::Escape($asset.Name) + "$")) {
                 Fail "build/bin/checksums.txt 缺少 $($asset.Name) 的 SHA-256 记录；请重新运行 preflight"
             }

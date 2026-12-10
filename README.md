@@ -5,7 +5,32 @@ EGA Forge 上位机源码与二进制发布仓库，包含命令行工具 **ega*
 Bench 数据采集与分析、固件构建及更新；桌面端提供日志、曲线、变量、连接、配置和状态机编辑。
 
 固件仓库 `Fudan-RobotEGA/EGA-Forge` 通过 `_tools/studio` 子模块引用本仓库。
-Studio 可以独立克隆、编译和测试，操作机器人项目时再指定固件工程。
+Studio 可以独立克隆、编译、安装与发版，操作机器人项目时再指定固件工程。
+
+## 快速安装
+
+### Windows（PowerShell 5.1 / PowerShell 7）
+
+```powershell
+irm https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.ps1 | iex
+```
+
+默认安装到 `%USERPROFILE%\.ega\cli\ega.exe`（自动加入用户 `Path`，全局可用 `ega`）与
+`%USERPROFILE%\.ega\studio\ega-studio.exe`。支持环境变量：
+`$env:EGA_VERSION = "v0.4.3"`、`$env:EGA_CLI_ONLY = "1"`、`$env:EGA_HOME`、`$env:EGA_NO_MODIFY_PATH = "1"`。
+
+### Linux（bash）/ macOS Apple Silicon（zsh）
+
+```bash
+# Linux (bash)
+curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.sh | bash
+
+# macOS (zsh)
+curl -fsSL https://github.com/Fudan-RobotEGA/ega-forge-studio/releases/latest/download/install.sh | zsh
+```
+
+默认安装到 `~/.ega/cli/ega`，并自动写入 `~/.bashrc` 或 `~/.zshrc`。支持环境变量：
+`EGA_VERSION=v0.4.3`、`EGA_HOME`、`EGA_NO_MODIFY_PATH=1`。
 
 ## 项目结构
 
@@ -25,7 +50,7 @@ internal/
 studio/                 Wails 入口和桌面 Go 代码
   frontend/             Vue 前端及组件
 testdata/               跨包共享的 project 样例、golden 基线和 config 校验样例
-scripts/                独立发布前自检脚本（preflight.*）与正式发版脚本（release.*）
+scripts/                安装脚本（install.*）、发布前自检脚本（preflight.*）与正式发版脚本（release.*）
 build/                  构建资源和最终二进制
 .temp/                  缓存、测试临时文件、前端输出和 Wails 打包工程（Git 忽略）
 ```
@@ -193,7 +218,8 @@ Release 资产统一携带平台与架构后缀并附带 SHA-256 校验清单：
 - `ega-linux-amd64`（Linux x64 CLI）
 - `ega-darwin-arm64`（macOS Apple Silicon CLI）
 - `ega-studio-windows-amd64.exe`（Windows x64 桌面端）
-- `checksums.txt`（以上资产的 SHA-256 校验清单）
+- `checksums.txt`（以上二进制资产的 SHA-256 校验清单）
+- `install.ps1` / `install.sh`（Windows / Linux / macOS 一键安装脚本）
 
 ### 发布流程
 
