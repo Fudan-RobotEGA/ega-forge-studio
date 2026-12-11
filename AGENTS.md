@@ -8,9 +8,7 @@
 
 
 
-
-
-
+## 以下为agent维护区
 
 ## 一、项目概览与目录结构
 
@@ -46,11 +44,9 @@
    - Go 单元测试以 `*_test.go` 命名，与被测源码同目录，直接使用原生 `go test ./...` 与 `go vet ./...`。
    - 需要访问私有函数的测试使用被测包名；仅验证公开 API 的黑盒测试可使用 `<包名>_test`。
    - 跨包或完整程序的集成测试可按需集中放在 `tests/`；各目录遵循 Go 的包组织规则。
-2. **测试样例与 Golden 基线**
-   - 跨包共享数据存放于根目录 `testdata/`；包专属样例可放在包内的 `testdata/`。
-   - `testdata/project/` 为只读测试快照，需要写入文件的测试必须先复制到 `t.TempDir()`。
-   - `testdata/golden/` 为逐字节生成器基线，仅在有意变更生成输出时使用 `EGA_GOLDEN_WRITE=1` 运行 `TestGeneratedFilesMatchGolden` 更新，并检查 `git diff -- testdata/golden`。
-   - 常规测试不得依赖真实硬件、外网或相邻固件仓库；联网 Release 测试仅由 `EGA_RELEASE_LIVE_TEST=1` 显式启用。
+2. **测试样例与基线**
+   - 跨包共享数据存放于根目录 `testdata/`（如 `testdata/config/` 错误校验基线）；包专属样例可放在包内的 `testdata/`。
+   - 常规单元测试在 `t.TempDir()` 中自包含构造测试目录，不得依赖真实硬件、外网或 `references/` 子模块；联网 Release 测试仅由 `EGA_RELEASE_LIVE_TEST=1` 显式启用。
 
 ## 四、临时目录与工作区卫生
 

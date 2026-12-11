@@ -15,7 +15,26 @@ func TestResolveExperimentDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, "config", "targets"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(project, "CMakeLists.txt"), []byte("# fake\n"), 0o644); err != nil {
+	const manifest = `manifest_version = 1
+
+[project]
+name = "FakeForge"
+type = "robot"
+
+[forge]
+version = "0.5.0"
+min_cli = "0.4.0"
+
+[targets]
+default = "robot"
+
+[targets.robot]
+variant = "competition"
+config = "config/targets/robot.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+`
+	if err := os.WriteFile(filepath.Join(project, "egaproject.toml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runPath := filepath.Join(project, runsDirName, "imu-01", "20260401T120000Z")

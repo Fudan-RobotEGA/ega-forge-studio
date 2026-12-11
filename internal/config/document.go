@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -28,13 +29,15 @@ var documentKeyLine = regexp.MustCompile(`^[A-Za-z0-9_.-]+:`)
 // 原样保留（0x200 这类十六进制写法不会被改写成 512），顶层项之间补回空行，
 // 行尾按原文件是 CRLF 还是 LF 还原。目标是「没改的字节一个都不动」。
 type Document struct {
-	root     string
-	path     string
-	target   string
-	source   string // 磁盘内容，已把 CRLF 归一成 LF
-	revision string // 磁盘内容的 sha256
-	crlf     bool
-	document *yaml.Node // DocumentNode
+	root         string
+	path         string
+	target       string
+	variant      string
+	generatedDir string
+	source       string // 磁盘内容，已把 CRLF 归一成 LF
+	revision     string // 磁盘内容的 sha256
+	crlf         bool
+	document     *yaml.Node // DocumentNode
 }
 
 // Edit 是作用在文档上的一条修改。
@@ -47,13 +50,27 @@ type Edit struct {
 	Value json.RawMessage `json:"value,omitempty"`
 }
 
-// OpenDocument 打开项目里的目标配置。
+// OpenDocument 根据项目根目录的 egaproject.toml 打开目标配置。
 func OpenDocument(root, target string) (*Document, error) {
-	filePath, err := ConfigFilePath(root, target)
+	manifest, err := LoadManifest(root)
 	if err != nil {
 		return nil, err
 	}
-	return OpenDocumentFile(root, target, filePath)
+	if target == "" {
+		target = manifest.Targets.Default
+	}
+	item, err := manifest.Target(target)
+	if err != nil {
+		return nil, err
+	}
+	filePath := filepath.Join(root, filepath.FromSlash(item.Config))
+	doc, err := OpenDocumentFile(root, target, filePath)
+	if err != nil {
+		return nil, err
+	}
+	doc.variant = item.ResolvedVariant()
+	doc.generatedDir = filepath.Join(root, filepath.FromSlash(item.GeneratedDir))
+	return doc, nil
 }
 
 // OpenDocumentFile 打开指定路径的配置文档。
@@ -140,6 +157,8 @@ func (d *Document) Check() ([]Error, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsed.Variant = d.variant
+	parsed.GeneratedDir = d.generatedDir
 	return Validate(parsed), nil
 }
 

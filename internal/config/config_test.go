@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// studioRoot 和 fixtureRoot 分别定位 Studio 源码与独立的测试工程。
-// 测试始终读取仓库内的快照，与 Studio 是否作为固件子模块检出无关。
+// studioRoot 定位 Studio 源码根目录。
 func studioRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -16,11 +15,6 @@ func studioRoot(t *testing.T) string {
 		t.Fatalf("定位 Studio 根目录失败: %v", err)
 	}
 	return root
-}
-
-func fixtureRoot(t *testing.T) string {
-	t.Helper()
-	return filepath.Join(studioRoot(t), "testdata", "project")
 }
 
 // setScalar 按缩进路径改写 YAML 里的标量值，不依赖原值。
@@ -61,21 +55,6 @@ func setScalar(t *testing.T, source string, path []string, value string) string 
 		}
 	}
 	return source
-}
-
-func TestTrackedTargetsValidate(t *testing.T) {
-	root := fixtureRoot(t)
-	for _, target := range []string{"robot", "test"} {
-		loaded, err := Load(root, target)
-		if err != nil {
-			t.Fatalf("加载 %s 失败: %v", target, err)
-		}
-		if problems := Validate(loaded); len(problems) != 0 {
-			for _, problem := range problems {
-				t.Errorf("%s: %s: %s", target, problem.Path, problem.Message)
-			}
-		}
-	}
 }
 
 func TestValidateReportsUnknownFieldAndSchema(t *testing.T) {

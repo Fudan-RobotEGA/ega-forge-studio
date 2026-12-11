@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,20 +14,20 @@ import (
 	"time"
 
 	"egaforge/studio/internal/cli/utils"
+	"egaforge/studio/internal/config"
 )
 
-func initUpdateRepoTools(t *testing.T) {
+func initSyncTestGitEnv(t *testing.T) {
 	t.Helper()
-	config := filepath.Join(t.TempDir(), "gitconfig")
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	t.Setenv("GIT_AUTHOR_NAME", "EGA Test")
 	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
 	t.Setenv("GIT_COMMITTER_NAME", "EGA Test")
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 }
 
-// gitIn 在 directory 下执行 git 并返回标准输出；失败直接终止测试。
 func gitIn(t *testing.T, directory string, arguments ...string) string {
 	t.Helper()
 	prefix := []string{"-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}
@@ -41,89 +42,134 @@ func gitIn(t *testing.T, directory string, arguments ...string) string {
 	return strings.TrimSpace(stdout.String())
 }
 
-func writeRepoToolsFile(t *testing.T, directory, name, content string) {
+func writeTestFile(t *testing.T, root, rel, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o644); err != nil {
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func readRepoToolsFile(t *testing.T, directory, name string) string {
+func readTestFile(t *testing.T, root, rel string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(directory, name))
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(data)
 }
 
-// newUpdateFixture 造一对仓库：upstream 打 v0.1.0，project 是它的克隆。
-func newUpdateFixture(t *testing.T) (project, upstream string) {
+func manifestWithUpstream(projectType, version, upstream string, exclude []string) string {
+	excludeList := "[]"
+	if len(exclude) > 0 {
+		quoted := make([]string, 0, len(exclude))
+		for _, e := range exclude {
+			quoted = append(quoted, fmt.Sprintf("%q", e))
+		}
+		excludeList = "[" + strings.Join(quoted, ", ") + "]"
+	}
+	return fmt.Sprintf(`# 业务车清单
+manifest_version = 1
+
+[project]
+name = "HeroBot"
+type = %q
+
+[forge]
+version = %q
+min_cli = "0.4.0"
+upstream = %q
+
+[sync]
+managed = [
+    "_egadapter/",
+    "CMakeLists.txt",
+]
+exclude = %s
+
+[targets]
+default = "robot"
+
+[targets.robot]
+variant = "competition"
+config = "config/targets/robot.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+`, projectType, version, filepath.ToSlash(upstream), excludeList)
+}
+
+// newSyncFixture 创建一个本地上游模板仓（带 v0.1.0 和 v0.2.0）和一个独立的业务车仓库（停在 0.1.0）。
+func newSyncFixture(t *testing.T, projectType string, exclude []string) (project, upstream string) {
 	t.Helper()
-	initUpdateRepoTools(t)
+	initSyncTestGitEnv(t)
 	base := t.TempDir()
+
+	// 上游模板仓库
 	upstream = filepath.Join(base, "upstream")
 	if err := os.MkdirAll(upstream, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, upstream, "init", "--quiet")
-	writeRepoToolsFile(t, upstream, "a.txt", "base\n")
+	writeTestFile(t, upstream, "_egadapter/core.hpp", "// v0.1.0\n")
+	writeTestFile(t, upstream, "_egadapter/legacy.hpp", "// will be removed in v0.2.0\n")
+	writeTestFile(t, upstream, "_egadapter/custom.hpp", "// upstream v0.1.0\n")
+	writeTestFile(t, upstream, "CMakeLists.txt", "# cmake v0.1.0\n")
+	writeTestFile(t, upstream, "app/main.cpp", "// upstream template app\n")
 	gitIn(t, upstream, "add", ".")
-	gitIn(t, upstream, "commit", "--quiet", "-m", "base")
+	gitIn(t, upstream, "commit", "--quiet", "-m", "v0.1.0")
 	gitIn(t, upstream, "tag", "v0.1.0")
 
-	project = filepath.Join(base, "project")
-	gitIn(t, base, "clone", "--quiet", upstream, project)
-	return project, upstream
-}
-
-// publishUpdate 在 upstream 上提交一次修改并打标签。
-func publishUpdate(t *testing.T, upstream, content, tag string) {
-	t.Helper()
-	writeRepoToolsFile(t, upstream, "a.txt", content)
-	gitIn(t, upstream, "commit", "--quiet", "-am", "更新 "+tag)
-	gitIn(t, upstream, "tag", tag)
-}
-
-func backupRefs(t *testing.T, project string) string {
-	t.Helper()
-	return gitIn(t, project, "for-each-ref", "--format=%(refname)", "refs/ega/update-backups")
-}
-
-func updateStateExists(t *testing.T, project string) bool {
-	t.Helper()
-	state, err := updateStatePath(project)
-	if err != nil {
+	// 上游发布 v0.2.0：更新 core.hpp、custom.hpp、CMakeLists.txt，删除 legacy.hpp，新增 new_driver.hpp
+	writeTestFile(t, upstream, "_egadapter/core.hpp", "// v0.2.0\n")
+	writeTestFile(t, upstream, "_egadapter/custom.hpp", "// upstream v0.2.0\n")
+	writeTestFile(t, upstream, "_egadapter/new_driver.hpp", "// new in v0.2.0\n")
+	if err := os.Remove(filepath.Join(upstream, "_egadapter", "legacy.hpp")); err != nil {
 		t.Fatal(err)
 	}
-	_, statErr := os.Stat(state)
-	return statErr == nil
+	writeTestFile(t, upstream, "CMakeLists.txt", "# cmake v0.2.0\n")
+	writeTestFile(t, upstream, "app/main.cpp", "// upstream v0.2.0 app should not overwrite robot\n")
+	gitIn(t, upstream, "add", "-A")
+	gitIn(t, upstream, "commit", "--quiet", "-m", "v0.2.0")
+	gitIn(t, upstream, "tag", "v0.2.0")
+
+	// 本地业务车仓库（与上游无关历史）
+	project = filepath.Join(base, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, project, "init", "--quiet")
+	writeTestFile(t, project, "egaproject.toml", manifestWithUpstream(projectType, "0.1.0", upstream, exclude))
+	writeTestFile(t, project, "_egadapter/core.hpp", "// v0.1.0\n")
+	writeTestFile(t, project, "_egadapter/legacy.hpp", "// will be removed in v0.2.0\n")
+	writeTestFile(t, project, "_egadapter/custom.hpp", "// robot custom override\n")
+	writeTestFile(t, project, "CMakeLists.txt", "# cmake v0.1.0\n")
+	writeTestFile(t, project, "app/main.cpp", "// robot business code\n")
+	gitIn(t, project, "add", ".")
+	gitIn(t, project, "commit", "--quiet", "-m", "init robot")
+	return project, upstream
 }
 
 func TestParseVersionTag(t *testing.T) {
 	cases := []struct {
-		value string
-		ok    bool
-		major int
-		minor int
-		patch int
+		value               string
+		ok                  bool
+		major, minor, patch int
 	}{
-		{"v0.2.0", true, 0, 2, 0},
-		{"1.10.3", true, 1, 10, 3},
-		{"v0.2", false, 0, 0, 0},
-		{"0.2.0-dev", false, 0, 0, 0},
+		{"v0.5.0", true, 0, 5, 0},
+		{"0.5.0", true, 0, 5, 0},
+		{"v1.2.3-rc1", false, 0, 0, 0},
 		{"release", false, 0, 0, 0},
 	}
-	for _, testCase := range cases {
-		tag, ok := parseVersionTag(testCase.value)
-		if ok != testCase.ok {
-			t.Fatalf("%s: ok = %v, 期望 %v", testCase.value, ok, testCase.ok)
+	for _, tc := range cases {
+		tag, ok := parseVersionTag(tc.value)
+		if ok != tc.ok {
+			t.Fatalf("%s: ok = %v, 期望 %v", tc.value, ok, tc.ok)
 		}
-		if !ok {
-			continue
-		}
-		if tag.major != testCase.major || tag.minor != testCase.minor || tag.patch != testCase.patch {
-			t.Fatalf("%s: 解析成 %d.%d.%d", testCase.value, tag.major, tag.minor, tag.patch)
+		if ok && (tag.major != tc.major || tag.minor != tc.minor || tag.patch != tc.patch) {
+			t.Fatalf("%s: 解析成 %d.%d.%d", tc.value, tag.major, tag.minor, tag.patch)
 		}
 	}
 	if compareVersionTags(versionTag{major: 0, minor: 10, patch: 0}, versionTag{major: 0, minor: 9, patch: 9}) <= 0 {
@@ -131,133 +177,85 @@ func TestParseVersionTag(t *testing.T) {
 	}
 }
 
-func TestSyncCommandMergesRequestedVersion(t *testing.T) {
-	project, upstream := newUpdateFixture(t)
-	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
-	publishUpdate(t, upstream, "v0.3.0\n", "v0.3.0")
+func TestSyncManagedPathsAndExclude(t *testing.T) {
+	project, _ := newSyncFixture(t, config.ProjectTypeRobot, []string{"_egadapter/custom.hpp"})
+	// 业务目录存在未提交修改，不应阻塞 sync。
+	writeTestFile(t, project, "app/main.cpp", "// robot dirty business edit\n")
 
-	command := NewSyncCommand(&utils.Options{Root: project}, "0.1.0")
-	command.SetArgs([]string{"v0.2.0", "--yes"})
-	if err := command.Execute(); err != nil {
-		t.Fatalf("sync: %v", err)
+	cmd := NewSyncCommand(&utils.Options{Root: project})
+	cmd.SetArgs([]string{"--yes"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("ega sync 失败: %v", err)
 	}
-	if content := readRepoToolsFile(t, project, "a.txt"); content != "v0.2.0\n" {
-		t.Fatalf("sync 应合并指定版本，实际内容 %q", content)
+
+	if got := readTestFile(t, project, "_egadapter/core.hpp"); got != "// v0.2.0\n" {
+		t.Fatalf("受管文件未更新: %q", got)
+	}
+	if got := readTestFile(t, project, "_egadapter/new_driver.hpp"); got != "// new in v0.2.0\n" {
+		t.Fatalf("上游新增文件未同步: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(project, "_egadapter", "legacy.hpp")); !os.IsNotExist(err) {
+		t.Fatalf("上游已删除的旧文件应被清理")
+	}
+	if got := readTestFile(t, project, "CMakeLists.txt"); got != "# cmake v0.2.0\n" {
+		t.Fatalf("受管单文件未更新: %q", got)
+	}
+	if got := readTestFile(t, project, "_egadapter/custom.hpp"); got != "// robot custom override\n" {
+		t.Fatalf("exclude 豁免文件不应被覆盖，实际: %q", got)
+	}
+	if got := readTestFile(t, project, "app/main.cpp"); got != "// robot dirty business edit\n" {
+		t.Fatalf("业务目录不应被触碰，实际: %q", got)
+	}
+	manifest, err := config.LoadManifest(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Forge.Version != "0.2.0" {
+		t.Fatalf("[forge].version 应更新为 0.2.0，实际 %q", manifest.Forge.Version)
+	}
+	if !strings.Contains(readTestFile(t, project, "egaproject.toml"), "# 业务车清单") {
+		t.Fatal("更新 egaproject.toml 时应保留原有注释")
 	}
 }
 
-func TestSyncCommandRejectsConflictingOptions(t *testing.T) {
-	command := NewSyncCommand(&utils.Options{}, "0.1.0")
-	command.SilenceUsage = true
-	command.SilenceErrors = true
-	command.SetArgs([]string{"--continue", "--abort"})
-	if err := command.Execute(); err == nil || !strings.Contains(err.Error(), "--continue 和 --abort") {
-		t.Fatalf("期望互斥参数错误，实际 %v", err)
+func TestSyncBlocksDirtyManagedUnlessForced(t *testing.T) {
+	project, _ := newSyncFixture(t, config.ProjectTypeRobot, nil)
+	writeTestFile(t, project, "_egadapter/core.hpp", "// local dirty change\n")
+
+	cmd := NewSyncCommand(&utils.Options{Root: project})
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--yes"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "_egadapter/core.hpp") {
+		t.Fatalf("受管文件脏改动应中止同步并列出路径，实际: %v", err)
+	}
+
+	// 加 --force 允许覆盖。
+	forced := NewSyncCommand(&utils.Options{Root: project})
+	forced.SetArgs([]string{"--yes", "--force"})
+	if err := forced.Execute(); err != nil {
+		t.Fatalf("--force 应覆盖受管文件，实际失败: %v", err)
+	}
+	if got := readTestFile(t, project, "_egadapter/core.hpp"); got != "// v0.2.0\n" {
+		t.Fatalf("--force 后受管文件未覆盖: %q", got)
 	}
 }
 
-func TestUpdateProjectFastForwards(t *testing.T) {
-	project, upstream := newUpdateFixture(t)
-	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
-
-	if err := updateProject(project, "0.1.0", true, ""); err != nil {
-		t.Fatalf("updateProject: %v", err)
-	}
-	if content := readRepoToolsFile(t, project, "a.txt"); content != "v0.2.0\n" {
-		t.Fatalf("a.txt = %q，期望合并后的内容", content)
-	}
-	if refs := backupRefs(t, project); !strings.Contains(refs, "refs/ega/update-backups/") {
-		t.Fatalf("缺少 backup ref，实际 %q", refs)
-	}
-	if updateStateExists(t, project) {
-		t.Fatal("更新成功后应删除状态文件")
-	}
-	if pending, err := hasPendingMerge(project); err != nil || pending {
-		t.Fatalf("合并完成后不应残留 MERGE_HEAD（pending=%v, err=%v）", pending, err)
+func TestSyncRejectsForgeTemplateRepo(t *testing.T) {
+	project, _ := newSyncFixture(t, config.ProjectTypeForge, nil)
+	cmd := NewSyncCommand(&utils.Options{Root: project})
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--yes"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "forge") {
+		t.Fatalf("type=forge 仓库应拒绝执行 ega sync，实际: %v", err)
 	}
 }
 
-func TestUpdateProjectRejectsDirtyWorktree(t *testing.T) {
-	project, upstream := newUpdateFixture(t)
-	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
-	writeRepoToolsFile(t, project, "a.txt", "本地修改\n")
-
-	err := updateProject(project, "0.1.0", true, "")
-	if err == nil || !strings.Contains(err.Error(), "工作区有未提交的修改") {
-		t.Fatalf("期望脏工作区错误，实际 %v", err)
-	}
-}
-
-// prepareConflict 制造一次真实冲突：本地改了 a.txt，upstream 也改了同一行。
-func prepareConflict(t *testing.T) (project, upstream string) {
-	t.Helper()
-	project, upstream = newUpdateFixture(t)
-	writeRepoToolsFile(t, project, "a.txt", "local\n")
-	gitIn(t, project, "commit", "--quiet", "-am", "本地修改")
-	publishUpdate(t, upstream, "remote\n", "v0.2.0")
-	err := updateProject(project, "0.1.0", true, "")
-	if err == nil || !strings.Contains(err.Error(), "更新尚未完成") {
-		t.Fatalf("期望冲突错误，实际 %v", err)
-	}
-	return project, upstream
-}
-
-func TestUpdateProjectConflictReportsContinueAndAbort(t *testing.T) {
-	project, _ := prepareConflict(t)
-	if pending, err := hasPendingMerge(project); err != nil || !pending {
-		t.Fatalf("冲突后应有 MERGE_HEAD（pending=%v, err=%v）", pending, err)
-	}
-	if !updateStateExists(t, project) {
-		t.Fatal("冲突后应保留状态文件，供 --continue 复用")
-	}
-	if err := continueUpdate(project); err == nil || !strings.Contains(err.Error(), "仍有未解决的冲突文件") || !strings.Contains(err.Error(), "ega sync --continue") {
-		t.Fatalf("期望未解决冲突提示，实际 %v", err)
-	}
-}
-
-func TestContinueUpdateCompletesMerge(t *testing.T) {
-	project, _ := prepareConflict(t)
-	writeRepoToolsFile(t, project, "a.txt", "merged\n")
-	gitIn(t, project, "add", "a.txt")
-
-	if err := continueUpdate(project); err != nil {
-		t.Fatalf("continueUpdate: %v", err)
-	}
-	if pending, err := hasPendingMerge(project); err != nil || pending {
-		t.Fatalf("合并完成后不应残留 MERGE_HEAD（pending=%v, err=%v）", pending, err)
-	}
-	if updateStateExists(t, project) {
-		t.Fatal("完成后应删除状态文件")
-	}
-	if content := readRepoToolsFile(t, project, "a.txt"); content != "merged\n" {
-		t.Fatalf("a.txt = %q", content)
-	}
-}
-
-func TestAbortUpdateRestoresHead(t *testing.T) {
-	project, _ := prepareConflict(t)
-	before := gitIn(t, project, "rev-parse", "HEAD")
-
-	if err := abortUpdate(project); err != nil {
-		t.Fatalf("abortUpdate: %v", err)
-	}
-	if pending, err := hasPendingMerge(project); err != nil || pending {
-		t.Fatalf("中止后不应残留 MERGE_HEAD（pending=%v, err=%v）", pending, err)
-	}
-	if updateStateExists(t, project) {
-		t.Fatal("中止后应删除状态文件")
-	}
-	if content := readRepoToolsFile(t, project, "a.txt"); content != "local\n" {
-		t.Fatalf("中止后应恢复本地修改，实际 %q", content)
-	}
-	if after := gitIn(t, project, "rev-parse", "HEAD"); after != before {
-		t.Fatalf("中止后 HEAD 应保持不变：%s → %s", before, after)
-	}
-}
-
-func TestUpdateCheckWritesCacheOncePerInterval(t *testing.T) {
-	project, upstream := newUpdateFixture(t)
-	publishUpdate(t, upstream, "v0.2.0\n", "v0.2.0")
+func TestCheckForUpdateUsesManifestVersionAndCaches(t *testing.T) {
+	project, _ := newSyncFixture(t, config.ProjectTypeRobot, nil)
 
 	needed, file, err := shouldCheckForUpdate(project)
 	if err != nil {
@@ -273,13 +271,13 @@ func TestUpdateCheckWritesCacheOncePerInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stderr = writer
-	CheckForUpdate(project, "0.1.0")
+	CheckForUpdate(project)
 	_ = writer.Close()
 	os.Stderr = original
 	message, _ := io.ReadAll(reader)
 	_ = reader.Close()
-	if !strings.Contains(string(message), "有新版本 v0.2.0") || !strings.Contains(string(message), "ega sync") {
-		t.Fatalf("应在 stderr 提示新版本及 sync 命令，实际 %q", string(message))
+	if !strings.Contains(string(message), "有新版本 v0.2.0") || !strings.Contains(string(message), "当前 0.1.0") {
+		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", string(message))
 	}
 
 	data, err := os.ReadFile(file)
@@ -303,56 +301,121 @@ func TestUpdateCheckWritesCacheOncePerInterval(t *testing.T) {
 	}
 }
 
-// TestLatestStableTagHonorsTimeout 守住顺带检查的超时线：git 无响应时必须在
-// 传入的时限内返回，否则每条命令退出前都要卡整段网络等待。
 func TestLatestStableTagHonorsTimeout(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("垫片按 Windows 的 cmd 写法准备")
 	}
-	project := t.TempDir()
 	shim := t.TempDir()
-	// 用 ping 冒充会派生子进程的 git：git 被杀掉后 ping 仍握着管道不放，
-	// 只有 WaitDelay 能让 Run 及时返回（否则会一直等到 ping 结束）。
-	// 取 4 次回显约 3 秒，测试收尾时它已经退出，临时目录还能正常删除。
-	if err := os.WriteFile(filepath.Join(shim, "git.cmd"),
-		[]byte("@echo off\r\nping -n 4 127.0.0.1 >nul\r\n"), 0o644); err != nil {
+	script := "@echo off\r\nping -n 4 127.0.0.1 >nul\r\n"
+	if err := os.WriteFile(filepath.Join(shim, "git.cmd"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	started := time.Now()
-	if _, err := latestStableTagWithin(project, "origin", 500*time.Millisecond); err == nil {
-		t.Fatal("无响应的 git 应当超时失败")
+	start := time.Now()
+	_, err := latestStableTagWithin(os.TempDir(), "https://example.invalid/repo.git", 400*time.Millisecond)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("超时的 git 调用应当返回错误")
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("超时没有生效，耗时 %v（应当只等 ctx 时限加 WaitDelay）", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("超时 400ms 的检查却耗时 %v，子进程拖住了返回", elapsed)
 	}
-	time.Sleep(3 * time.Second)
 }
 
-func TestUpdateCheckFailureRetriesAfterShortInterval(t *testing.T) {
-	project, _ := newUpdateFixture(t)
-	file, err := gitPath(project, "ega/update-check.json")
+func TestSyncRuleGlobMatching(t *testing.T) {
+	rules, err := compileSyncRules([]string{
+		"_egadapter/",
+		"CMakeLists.txt",
+		"config/*.schema.yaml",
+		"scripts/**/*.sh",
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("compileSyncRules 失败: %v", err)
 	}
 
-	writeUpdateCheckCache(file, updateCheckCache{CheckedAt: time.Now().UnixMilli(), Failed: true})
-	needed, _, err := shouldCheckForUpdate(project)
-	if err != nil {
-		t.Fatal(err)
+	shouldMatch := []string{
+		"_egadapter/core.hpp",
+		"_egadapter/bsp/led.cpp",
+		"CMakeLists.txt",
+		"config/project.schema.yaml",
+		"scripts/release.sh",
+		"scripts/ci/check.sh",
 	}
-	if needed {
-		t.Fatal("刚失败过不应立刻重试")
+	for _, p := range shouldMatch {
+		if !matchesSyncRules(p, rules) {
+			t.Errorf("期望规则命中 %q，但未命中", p)
+		}
 	}
 
-	stale := time.Now().Add(-updateCheckFailureInterval - time.Minute).UnixMilli()
-	writeUpdateCheckCache(file, updateCheckCache{CheckedAt: stale, Failed: true})
-	needed, _, err = shouldCheckForUpdate(project)
-	if err != nil {
-		t.Fatal(err)
+	shouldNotMatch := []string{
+		"app/CMakeLists.txt",         // 锚定根目录，不误伤子目录同名文件
+		"config/targets/robot.yaml",  // 不匹配 *.schema.yaml
+		"config/sub/foo.schema.yaml", // 单层 * 不跨目录
+		"scripts/release.ps1",        // 扩展名不匹配
+		"app/main.cpp",
 	}
-	if !needed {
-		t.Fatal("超过失败重试间隔后应重新检查")
+	for _, p := range shouldNotMatch {
+		if matchesSyncRules(p, rules) {
+			t.Errorf("期望规则不命中 %q，但命中了", p)
+		}
+	}
+}
+
+func TestSyncFromOutsideCwdWithRootFlag(t *testing.T) {
+	project, _ := newSyncFixture(t, config.ProjectTypeRobot, []string{"_egadapter/*.hpp"})
+	// 覆盖 exclude 规则仅豁免 custom.hpp，测试通配 exclude 与跨目录 --root。
+	writeTestFile(t, project, "egaproject.toml", strings.Replace(
+		readTestFile(t, project, "egaproject.toml"),
+		`exclude = ["_egadapter/*.hpp"]`,
+		`exclude = ["_egadapter/custom.*"]`,
+		1,
+	))
+	gitIn(t, project, "add", "egaproject.toml")
+	gitIn(t, project, "commit", "--quiet", "-m", "update exclude")
+
+	// 在完全无关的外部目录放同名文件，并把当前工作目录切过去。
+	outside := t.TempDir()
+	writeTestFile(t, outside, "CMakeLists.txt", "# outside must stay untouched\n")
+	writeTestFile(t, outside, "_egadapter/core.hpp", "// outside core\n")
+	writeTestFile(t, outside, "_egadapter/legacy.hpp", "// outside legacy must not be deleted\n")
+	t.Chdir(outside)
+
+	cmd := NewSyncCommand(&utils.Options{Root: project})
+	cmd.SetArgs([]string{"--yes"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("从外部目录通过 --root 执行 sync 失败: %v", err)
+	}
+
+	// 项目内正确同步，且通配 exclude 生效。
+	if got := readTestFile(t, project, "_egadapter/core.hpp"); got != "// v0.2.0\n" {
+		t.Fatalf("project core.hpp 未更新: %q", got)
+	}
+	if got := readTestFile(t, project, "_egadapter/custom.hpp"); got != "// robot custom override\n" {
+		t.Fatalf("通配 exclude 未生效: %q", got)
+	}
+	// 外部工作目录的同名文件必须毫发无损。
+	if got := readTestFile(t, outside, "CMakeLists.txt"); got != "# outside must stay untouched\n" {
+		t.Fatalf("外部目录 CMakeLists.txt 被误改: %q", got)
+	}
+	if got := readTestFile(t, outside, "_egadapter/legacy.hpp"); got != "// outside legacy must not be deleted\n" {
+		t.Fatalf("外部目录 legacy.hpp 被误删或修改: %q", got)
+	}
+}
+
+func TestSafeJoinWithinRootRejectsEscape(t *testing.T) {
+	root := t.TempDir()
+	for _, bad := range []string{"../outside.txt", "a/../../outside.txt", ".git/config", ".git", "/etc/passwd", ""} {
+		if _, err := safeJoinWithinRoot(root, bad); err == nil {
+			t.Errorf("safeJoinWithinRoot(%q) 应当拒绝，却放行了", bad)
+		}
+	}
+	got, err := safeJoinWithinRoot(root, "_egadapter/bsp/led.cpp")
+	if err != nil {
+		t.Fatalf("合法路径被误拒: %v", err)
+	}
+	want := filepath.Join(root, "_egadapter", "bsp", "led.cpp")
+	if got != want {
+		t.Fatalf("safeJoinWithinRoot = %q，期望 %q", got, want)
 	}
 }

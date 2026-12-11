@@ -44,10 +44,11 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	if err != nil {
 		return
 	}
-	commands.CheckForUpdate(root, version)
+	commands.CheckForUpdate(root)
 }
 
 func newRootCommand(settings *utils.Options, version string) *cobra.Command {
+	settings.CLIVersion = version
 	root := &cobra.Command{
 		Use:           "ega",
 		Short:         "EGA-Forge 项目配置、固件和 Debug 工具",
@@ -55,16 +56,15 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&settings.Root, "root", "", "项目根目录；默认从当前目录向上查找")
-	root.PersistentFlags().StringVar(&settings.Target, "target", "robot", "默认配置目标")
+	root.PersistentFlags().StringVar(&settings.Target, "target", "", "配置目标；默认读取 egaproject.toml 中的 [targets].default")
 	root.PersistentFlags().StringVar(&settings.Format, "format", "human", "输出格式：human、json 或 jsonl")
 	root.PersistentFlags().BoolVar(&settings.SkipUpdateCheck, "no-update-check", false, "本次跳过版本检查")
 	root.AddCommand(
 		commands.NewCompletionCommand(),
 		commands.NewVersionCommand(version),
 		commands.NewUpdateCommand(version),
-		commands.NewSyncCommand(settings, version),
+		commands.NewSyncCommand(settings),
 		commands.NewConfigCommand(settings),
-		commands.NewGeneratedCommand(settings),
 		commands.NewDeviceCommand(settings),
 		commands.NewDebugCommand(settings),
 		commands.NewVarCommand(settings),

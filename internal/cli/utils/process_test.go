@@ -95,14 +95,53 @@ func TestProjectRootResolutionAndValidation(t *testing.T) {
 	if _, err := ProjectRoot(&Options{Root: file}); err == nil || !strings.Contains(err.Error(), "不是目录") {
 		t.Fatalf("期望非目录错误，实际: %v", err)
 	}
+
+	// 缺少 egaproject.toml 的目录应明确报错。
+	plainDir := filepath.Join(workspace, "plain")
+	if err := os.MkdirAll(plainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProjectRoot(&Options{Root: plainDir}); err == nil || !strings.Contains(err.Error(), "egaproject.toml") {
+		t.Fatalf("期望缺少 egaproject.toml 错误，实际: %v", err)
+	}
+
+	// CLI 版本低于 min_cli 时应直接报错，高于或 dev 版本放行。
+	if _, err := ProjectRoot(&Options{Root: projectA, CLIVersion: "0.3.9"}); err == nil || !strings.Contains(err.Error(), "min_cli=0.4.0") {
+		t.Fatalf("期望 min_cli 版本拦截错误，实际: %v", err)
+	}
+	if _, err := ProjectRoot(&Options{Root: projectA, CLIVersion: "0.5.0"}); err != nil {
+		t.Fatalf("满足 min_cli 时不应报错: %v", err)
+	}
+	if _, err := ProjectRoot(&Options{Root: projectA, CLIVersion: "dev"}); err != nil {
+		t.Fatalf("dev 版本不应被 min_cli 拦截: %v", err)
+	}
 }
 
 func makeFakeForgeRoot(t *testing.T, dir string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, "config", "targets"), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "CMakeLists.txt"), []byte("# fake\n"), 0o644); err != nil {
+	const manifest = `manifest_version = 1
+
+[project]
+name = "FakeForge"
+type = "robot"
+
+[forge]
+version = "0.5.0"
+min_cli = "0.4.0"
+
+[targets]
+default = "robot"
+
+[targets.robot]
+variant = "competition"
+config = "config/targets/robot.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+`
+	if err := os.WriteFile(filepath.Join(dir, "egaproject.toml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir

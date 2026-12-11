@@ -6,4 +6,5 @@ type Options struct {
 	Target          string
 	Format          string
 	SkipUpdateCheck bool
+	CLIVersion      string
 }

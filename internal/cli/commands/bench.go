@@ -38,13 +38,37 @@ func NewBenchCommand(settings *utils.Options, version string) *cobra.Command {
 	return bench
 }
 
-// benchConfig 载入配置。bench 命令只存在于 Bench 固件，未显式给出 --target 时用 test。
+// benchConfig 载入 Bench 配置；未显式指定 --target 时自动选择 egaproject.toml 中 variant="bench" 的目标。
 func benchConfig(settings *utils.Options, command *cobra.Command) (*config.Config, error) {
-	target := settings.Target
-	if !command.Root().PersistentFlags().Changed("target") {
-		target = "test"
+	manifest, err := utils.ProjectManifest(settings)
+	if err != nil {
+		return nil, err
 	}
-	return resolveConfig(settings, target)
+	target := ""
+	if command != nil && command.Root().PersistentFlags().Changed("target") {
+		target = settings.Target
+	} else if settings != nil && settings.Target != "" {
+		target = settings.Target
+	}
+	if target == "" {
+		target, err = defaultBenchTarget(manifest)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return config.LoadFromManifest(manifest, target)
+}
+
+func defaultBenchTarget(manifest *config.Manifest) (string, error) {
+	if item, ok := manifest.Targets.Items[config.VariantBench]; ok && item.ResolvedVariant() == config.VariantBench {
+		return item.Name, nil
+	}
+	for _, name := range manifest.TargetNames() {
+		if manifest.Targets.Items[name].ResolvedVariant() == config.VariantBench {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("%s 中未声明 variant=%q 的 Bench 目标", config.ManifestFileName, config.VariantBench)
 }
 
 // benchLink 打开采集端口。采集链路不使用 debug 帧格式，一律以 Raw 模式打开。

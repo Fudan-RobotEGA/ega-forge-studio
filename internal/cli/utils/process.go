@@ -51,8 +51,37 @@ func FormatOpenOCDProgramCommand(artifact string) string {
 	return "program {" + strings.ReplaceAll(artifact, "\\", "/") + "} verify reset exit"
 }
 
-// ProjectRoot 返回规范化的项目根目录绝对路径：优先 --root，其次 EGA_ROOT，否则从当前目录向上查找。
+// ProjectRoot 返回规范化的项目根目录绝对路径：优先 --root，其次 EGA_ROOT，否则从当前目录向上查找，
+// 并同时校验 egaproject.toml 的合法性与 min_cli 版本要求。
 func ProjectRoot(settings *Options) (string, error) {
+	manifest, err := ProjectManifest(settings)
+	if err != nil {
+		return "", err
+	}
+	return manifest.Root, nil
+}
+
+// ProjectManifest 定位项目根目录、加载并校验 egaproject.toml，以及检查当前 EGA-CLI 是否满足 min_cli。
+func ProjectManifest(settings *Options) (*config.Manifest, error) {
+	root, err := resolveProjectRootDir(settings)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := config.LoadManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	cliVersion := ""
+	if settings != nil {
+		cliVersion = settings.CLIVersion
+	}
+	if err := manifest.CheckMinCLIVersion(cliVersion); err != nil {
+		return nil, err
+	}
+	return manifest, nil
+}
+
+func resolveProjectRootDir(settings *Options) (string, error) {
 	explicit := ""
 	source := ""
 	if settings != nil {

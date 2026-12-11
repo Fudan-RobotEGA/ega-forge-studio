@@ -1,7 +1,7 @@
-# EGA Forge Studio
+# EGA-Forge Studio
 
-EGA Forge 上位机工具集，包含跨平台命令行工具 **ega** 和 Windows 桌面端 **ega-studio**。
-CLI 提供配置校验与代码生成、串口调试、变量读写、Bench 数据采集与分析、固件构建及同步；
+EGA-Forge 上位机工具集，包含跨平台命令行工具 **EGA-CLI**（`ega`）和 Windows 桌面端 **EGA-Studio**（`ega-studio`）。
+CLI 提供基于 `egaproject.toml` 的配置校验与代码生成、串口调试、变量读写、Bench 数据采集与分析、固件构建及受管路径同步；
 桌面端提供日志、实时曲线、变量、连接、配置和状态机编辑。
 
 ## 快速安装
@@ -45,23 +45,23 @@ ega update --studio     # 安装或更新 Windows 桌面端
 
 ## 快速上手
 
-在固件工程目录中直接运行 `ega`（也可用 `--root <路径>` 指定工程根目录）：
+在包含 `egaproject.toml` 的固件工程目录中直接运行 `ega`（也可用 `--root <路径>` 指定工程根目录）：
 
 ```powershell
-ega version                    # 查看当前版本与平台
-ega doctor                     # 检查本机开发与烧录环境
-ega config check robot         # 校验机器人配置
-ega generated check --all      # 检查生成代码是否同步
-ega --help                     # 查看全部子命令
+ega version                         # 查看当前版本与平台
+ega doctor                          # 检查本机开发与烧录环境
+ega config check                    # 校验默认目标配置（[targets].default）
+ega config generate --check --all   # 检查生成代码是否与配置同步
+ega firmware build bench            # 按 egaproject.toml 声明构建 Bench 目标
+ega --help                          # 查看全部子命令
 ```
 
-同步固件仓库官方稳定版本：
+同步固件仓库官方稳定版本的受管文件（依据 `egaproject.toml` 中的 `[sync]` 路径规则）：
 
 ```powershell
-ega sync                       # 合并最新稳定版本到当前分支
-ega sync v0.4.1                # 合并指定版本
-ega sync --continue            # 解决冲突并暂存后完成合并
-ega sync --abort               # 放弃合并并恢复原状态
+ega sync                            # 同步最新稳定版本到受管路径
+ega sync v0.5.0                     # 同步指定版本
+ega sync --force                    # 忽略受管路径本地未提交修改，强制覆盖
 ```
 
 Windows 桌面端位于 `%USERPROFILE%\.ega\studio\ega-studio.exe`，在固件工程目录启动时会自动识别工程（可加 `--demo` 使用演示数据预览界面）。

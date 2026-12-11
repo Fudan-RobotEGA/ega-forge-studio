@@ -242,7 +242,7 @@ func newBenchRunCommand(settings *utils.Options) *cobra.Command {
 	return command
 }
 
-// scenarioPath 接受场景文件路径或 bench/scenarios 下的名字。
+// scenarioPath 接受场景文件路径或 _bench/scenarios 下的名字。
 func scenarioPath(cfg *config.Config, value string) (string, error) {
 	if info, err := os.Stat(value); err == nil && !info.IsDir() {
 		return filepath.Abs(value)

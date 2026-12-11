@@ -63,7 +63,7 @@ func Generate(config *Config, scaffold bool) (GenerateResult, error) {
 		paths = append(paths, file.Path)
 	}
 	scaffolded := make([]string, 0, 4)
-	if scaffold && config.Target == "robot" {
+	if scaffold && !config.IsBench() {
 		created, err := ScaffoldProject(config.Root)
 		if err != nil {
 			return GenerateResult{}, err

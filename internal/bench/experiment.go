@@ -218,7 +218,7 @@ func renderExperimentOverview(builder *strings.Builder, exp *Experiment) {
 		fmt.Fprintf(builder, "<tr><td>%s</td><td class=\"num\">%s</td><td class=\"note\">%s</td></tr>\n",
 			html.EscapeString(name), html.EscapeString(value), html.EscapeString(note))
 	}
-	row("实验名", exp.Name, "对应 bench/scenarios/ 下的场景文件")
+	row("实验名", exp.Name, "对应 _bench/scenarios/ 下的场景文件")
 	row("样本格式", exp.Schema, "imu 为原始计数加 VQF 欧拉角，motor 为电机状态")
 	row("请求采样率", fmt.Sprintf("%d Hz", exp.RateHz), "")
 	row("重复轮数", fmt.Sprintf("%d", exp.Repeat), "每轮依次执行下面的每一步")

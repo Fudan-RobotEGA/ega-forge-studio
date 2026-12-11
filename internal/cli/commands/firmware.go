@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"egaforge/studio/internal/cli/utils"
+	"egaforge/studio/internal/config"
 )
 
 var firmwareDescriptions = map[string]string{
@@ -28,20 +29,16 @@ func NewFirmwareCommand(settings *utils.Options) *cobra.Command {
 	return firmware
 }
 
-// firmwarePreset 把目标与构建配置映射到 CMake 预设：比赛固件默认使用
-// arm-release（-O2 -g3），Bench 固定使用 Debug 的 arm-bench，便于离线单步。
-func firmwarePreset(selected string, profile string) (string, error) {
-	if selected == "test" {
-		if profile != "release" {
-			return "", fmt.Errorf("Bench 目标只支持 release 配置（对应 arm-bench 预设）")
-		}
-		return "arm-bench", nil
-	}
+// firmwarePreset 根据 egaproject.toml 中的目标声明与构建配置返回对应的 CMake 预设。
+func firmwarePreset(target config.TargetManifest, profile string) (string, error) {
 	switch profile {
 	case "release":
-		return "arm-release", nil
+		return target.Preset, nil
 	case "debug":
-		return "arm-debug", nil
+		if target.DebugPreset == "" {
+			return "", fmt.Errorf("目标 %q 未在 %s 中配置 debug_preset，不支持 --profile debug", target.Name, config.ManifestFileName)
+		}
+		return target.DebugPreset, nil
 	default:
 		return "", fmt.Errorf("未知构建配置 %q：可选 release 或 debug", profile)
 	}
@@ -61,6 +58,7 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 			standaloneFlash := action == "flash" && explicitFile != ""
 
 			var preset, root, binaryDir string
+			var targetCfg config.TargetManifest
 			var err error
 			if standaloneFlash {
 				root, err = utils.ProjectRoot(settings)
@@ -71,14 +69,22 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 					root = os.TempDir()
 				}
 			} else {
-				preset, err = firmwarePreset(selected, profile)
+				manifest, manifestErr := utils.ProjectManifest(settings)
+				if manifestErr != nil {
+					return manifestErr
+				}
+				if selected == "" {
+					selected = manifest.Targets.Default
+				}
+				targetCfg, err = manifest.Target(selected)
 				if err != nil {
 					return err
 				}
-				root, err = utils.ProjectRoot(settings)
+				preset, err = firmwarePreset(targetCfg, profile)
 				if err != nil {
 					return err
 				}
+				root = manifest.Root
 				binaryDir, err = resolveCMakePresetBinaryDir(root, preset)
 				if err != nil {
 					return err
@@ -98,7 +104,13 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 
 			if action != "flash" {
 				fmt.Println(utils.FormatStatus("INFO", "开始构建目标 "+selected+"（"+preset+"）"))
-				if err := utils.RunProcess("cmake", []string{"--preset", preset, root}, root); err != nil {
+				configureArgs := []string{
+					"--preset", preset,
+					"-DEGA_CONFIG_TARGET=" + targetCfg.Name,
+					"-DEGA_FIRMWARE_VARIANT=" + targetCfg.ResolvedVariant(),
+					root,
+				}
+				if err := utils.RunProcess("cmake", configureArgs, root); err != nil {
 					return err
 				}
 				if err := utils.RunProcess("cmake", []string{"--build", "--preset", preset}, root); err != nil {

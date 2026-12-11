@@ -8,10 +8,28 @@ import (
 
 // Config 是一个已加载的目标配置。
 type Config struct {
-	Root   string
-	Path   string
-	Target string
-	Values *Map
+	Root         string
+	Path         string
+	Target       string
+	Variant      string
+	GeneratedDir string
+	Values       *Map
+}
+
+// ResolvedVariant 返回规范化的固件变体名称，未设置时默认返回 competition。
+func (c *Config) ResolvedVariant() string {
+	if c == nil || c.Variant == "" {
+		return VariantCompetition
+	}
+	return c.Variant
+}
+
+// IsBench 判断当前目标配置是否属于 bench 固件变体。
+func (c *Config) IsBench() bool {
+	if c == nil {
+		return false
+	}
+	return c.ResolvedVariant() == VariantBench
 }
 
 // Error 是一条配置校验问题。

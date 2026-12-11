@@ -41,6 +41,9 @@ func overrideProject(t *testing.T, current string, value string, base string) st
 	if err := os.WriteFile(configPath, []byte(yaml), 0o644); err != nil {
 		t.Fatalf("写入配置失败: %v", err)
 	}
+	if err := os.WriteFile(ManifestPath(root), []byte(validManifestSample), 0o644); err != nil {
+		t.Fatalf("写入项目清单失败: %v", err)
+	}
 	return root
 }
 

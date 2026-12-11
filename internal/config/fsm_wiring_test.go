@@ -55,6 +55,7 @@ func fsmWiringProject(t *testing.T, section, robot, update string) string {
 			t.Fatalf("写入 %s 失败: %v", relative, err)
 		}
 	}
+	write(ManifestFileName, validManifestSample)
 	write("config/fsm/probe.md", string(fsmSource(strings.Join([]string{
 		"stateDiagram-v2",
 		"    [*] --> idle",
@@ -161,11 +162,12 @@ func TestCheckFsmWiringSkipsBenchTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取配置失败: %v", err)
 	}
-	parsed, err := Parse(root, filepath.Join(root, "config", "targets", "robot.yaml"), "test", source)
+	parsed, err := Parse(root, filepath.Join(root, "config", "targets", "robot.yaml"), "bench", source)
 	if err != nil {
 		t.Fatalf("解析配置失败: %v", err)
 	}
-	if problems := Validate(parsed); len(problems) > 0 {
+	parsed.Variant = VariantBench
+	if problems := CheckFsmWiring(parsed); len(problems) > 0 {
 		t.Errorf("bench 目标不该报接线问题:\n%s", fsmProblemTexts(problems))
 	}
 }

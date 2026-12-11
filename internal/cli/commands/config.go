@@ -3,6 +3,7 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -44,18 +45,18 @@ func targetFrom(settings *utils.Options, args []string) string {
 	if len(args) > 0 && args[0] != "" {
 		return args[0]
 	}
-	if settings.Target != "" {
+	if settings != nil && settings.Target != "" {
 		return settings.Target
 	}
-	return "robot"
+	return ""
 }
 
 func resolveConfig(settings *utils.Options, target string) (*config.Config, error) {
-	root, err := utils.ProjectRoot(settings)
+	manifest, err := utils.ProjectManifest(settings)
 	if err != nil {
 		return nil, err
 	}
-	return config.Load(root, target)
+	return config.LoadFromManifest(manifest, target)
 }
 
 func runConfigCheck(settings *utils.Options, target string) error {
@@ -70,10 +71,10 @@ func runConfigCheck(settings *utils.Options, target string) error {
 		return errors.New("Go 版当前仅支持 --format human；json 输出会随 GUI 层补齐")
 	}
 	if len(problems) == 0 {
-		fmt.Println(utils.FormatStatus("OK", "目标 "+target+" 配置有效"))
+		fmt.Println(utils.FormatStatus("OK", "目标 "+loaded.Target+" 配置有效"))
 		return nil
 	}
-	fmt.Println(utils.FormatStatus("ERROR", "目标 "+target+" 有 "+strconv.Itoa(len(problems))+" 个配置问题"))
+	fmt.Println(utils.FormatStatus("ERROR", "目标 "+loaded.Target+" 有 "+strconv.Itoa(len(problems))+" 个配置问题"))
 	for _, problem := range problems {
 		fmt.Println("  " + problem.Path + ": " + problem.Message)
 	}
@@ -106,21 +107,29 @@ func runConfigShow(settings *utils.Options, target string) error {
 
 func newConfigGenerateCommand(settings *utils.Options) *cobra.Command {
 	var all bool
+	var check bool
 	command := &cobra.Command{
 		Use:   "generate [target]",
-		Short: "根据 YAML 生成配置文件；--all 处理 robot 和 test",
+		Short: "根据 YAML 生成头文件；--check 仅校验一致性，--all 处理全部目标",
 		RunE: func(_ *cobra.Command, args []string) error {
 			if settings.Format != "human" {
 				return errors.New("Go 版当前仅支持 --format human")
 			}
+			manifest, err := utils.ProjectManifest(settings)
+			if err != nil {
+				return err
+			}
 			targets := []string{targetFrom(settings, args)}
 			if all {
-				targets = []string{"robot", "test"}
+				targets = manifest.TargetNames()
+			}
+			if check {
+				return runConfigGenerateCheck(manifest, targets, all)
 			}
 			generated := make([]string, 0, 16)
 			removed := make([]string, 0, 4)
 			for _, target := range targets {
-				loaded, err := resolveConfig(settings, target)
+				loaded, err := config.LoadFromManifest(manifest, target)
 				if err != nil {
 					return err
 				}
@@ -162,8 +171,46 @@ func newConfigGenerateCommand(settings *utils.Options) *cobra.Command {
 			return nil
 		},
 	}
-	command.Flags().BoolVar(&all, "all", false, "生成全部目标")
+	command.Flags().BoolVar(&all, "all", false, "处理 egaproject.toml 中声明的全部目标")
+	command.Flags().BoolVar(&check, "check", false, "仅检查生成文件是否与配置一致，不写入文件")
 	return command
+}
+
+func runConfigGenerateCheck(manifest *config.Manifest, targets []string, all bool) error {
+	differences := make([]string, 0, 8)
+	for _, target := range targets {
+		loaded, err := config.LoadFromManifest(manifest, target)
+		if err != nil {
+			return err
+		}
+		// Bench 生成目录已移除出库并按需创建：--all 检查时若尚未生成则跳过，显式指定目标时仍严格校验。
+		if all && loaded.IsBench() {
+			dir := config.GeneratedDir(loaded)
+			if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
+				fmt.Println(utils.FormatStatus("INFO", "跳过尚未生成的 Bench 目标 "+loaded.Target+"（"+dir+" 不存在）"))
+				continue
+			}
+		}
+		result, err := config.CheckGenerated(loaded)
+		if err != nil {
+			return err
+		}
+		for _, file := range result.Files {
+			if file.Status == "ok" {
+				continue
+			}
+			differences = append(differences, loaded.Target+": "+file.Status+" "+file.Path)
+		}
+	}
+	if len(differences) == 0 {
+		fmt.Println(utils.FormatStatus("OK", "生成文件与配置一致"))
+		return nil
+	}
+	fmt.Println(utils.FormatStatus("ERROR", "发现 "+strconv.Itoa(len(differences))+" 个生成文件差异"))
+	for _, line := range differences {
+		fmt.Println("  " + line)
+	}
+	return errors.New("生成文件与配置不一致")
 }
 
 func newConfigOverrideCommand(settings *utils.Options, apply bool) *cobra.Command {

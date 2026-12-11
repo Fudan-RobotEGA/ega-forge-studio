@@ -45,7 +45,7 @@ var imuMountZAxisValues = map[string]int64{"up": 0, "down": 1}
 
 func RenderDeviceConfig(config *Config) string {
 	tag := "ega"
-	if config.Target == "test" {
+	if config.IsBench() {
 		tag = "bench"
 	}
 	namespace := "device_config_ega"
@@ -91,7 +91,7 @@ func RenderDeviceConfig(config *Config) string {
 	)
 	output.push(includes...)
 	// Bench 目标只实例化电机，不携带协议设备，因此不生成协议头文件。
-	if hasProtocol && config.Target != "test" {
+	if hasProtocol && !config.IsBench() {
 		output.push(protocolInclude)
 	}
 	output.push("", "namespace ega::generated::"+namespace+" {")
@@ -253,7 +253,7 @@ func RenderDeviceConfig(config *Config) string {
 	output.push("} // namespace ega::generated::"+namespace, "")
 
 	// Bench 固件只有采集入口，不构造 Robot，因此不需要夹具宏。
-	if config.Target != "test" {
+	if !config.IsBench() {
 		fragments := buildRobotFragments(config)
 		constructors := make([]string, 0, len(fragments.constructors))
 		for index, line := range fragments.constructors {
@@ -884,19 +884,22 @@ func RenderRobotStartup(config *Config) string {
 // 目录里的文件全部受管：OutputFiles 写出来的每一个都是生成物，目录里的其它
 // 文件就是配置不再要求的残留。
 func GeneratedDir(config *Config) string {
-	if config.Target == "test" {
+	if config.GeneratedDir != "" {
+		return config.GeneratedDir
+	}
+	if config.IsBench() {
 		return filepath.Join(config.Root, "bench", "generated")
 	}
 	return filepath.Join(config.Root, "app", "generated")
 }
 
-// OutputFiles 返回该目标需要写出的全部文件；顺序固定，golden 基线依赖它。
+// OutputFiles 返回该目标需要写出的全部文件；顺序固定。
 //
 // Bench 固件只有采集入口：它读 CAN 过滤器（电机反馈）、电机实例和采集链路
 // 配置。Debug、VarTable、协议与遥测头文件属于竞赛固件，Bench 不再生成。
 func OutputFiles(config *Config) []GeneratedFile {
 	dir := GeneratedDir(config)
-	if config.Target == "test" {
+	if config.IsBench() {
 		return []GeneratedFile{
 			{Path: filepath.Join(dir, "can_config.hpp"), Contents: RenderCanConfig(config)},
 			{Path: filepath.Join(dir, "device_instances_generated.hpp"), Contents: RenderDeviceConfig(config)},

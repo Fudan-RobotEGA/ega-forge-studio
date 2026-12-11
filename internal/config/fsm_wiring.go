@@ -18,7 +18,7 @@ import (
 func CheckFsmWiring(config *Config) []Error {
 	problems := CheckFsmSourceWiring(config)
 	// Bench 固件不参与状态机，接线只属于竞赛固件。
-	if config.Target != "robot" {
+	if config.IsBench() {
 		return problems
 	}
 	if len(config.FsmNames()) == 0 {
@@ -43,7 +43,7 @@ func CheckFsmWiring(config *Config) []Error {
 func CheckFsmSourceWiring(config *Config) []Error {
 	problems := make([]Error, 0, 4)
 	// Bench 固件不参与状态机，接线只属于竞赛固件。
-	if config.Target != "robot" {
+	if config.IsBench() {
 		return problems
 	}
 	names := config.FsmNames()

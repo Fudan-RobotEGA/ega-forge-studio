@@ -5,33 +5,85 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"egaforge/studio/internal/config"
 )
 
-// 比赛固件默认走 -O2 的 arm-release，Bench 固定在 Debug 的 arm-bench。
+// 根据 egaproject.toml 的目标配置解析 release / debug 预设，不再硬编码 target 名称。
 func TestFirmwarePreset(t *testing.T) {
+	robot := config.TargetManifest{
+		Name:        "hero",
+		Variant:     config.VariantCompetition,
+		Preset:      "arm-release",
+		DebugPreset: "arm-debug",
+	}
+	bench := config.TargetManifest{
+		Name:    "bench",
+		Variant: config.VariantBench,
+		Preset:  "arm-bench",
+	}
 	cases := []struct {
-		target  string
+		target  config.TargetManifest
 		profile string
 		want    string
 	}{
-		{"robot", "release", "arm-release"},
-		{"robot", "debug", "arm-debug"},
-		{"test", "release", "arm-bench"},
+		{robot, "release", "arm-release"},
+		{robot, "debug", "arm-debug"},
+		{bench, "release", "arm-bench"},
 	}
 	for _, c := range cases {
 		got, err := firmwarePreset(c.target, c.profile)
 		if err != nil {
-			t.Fatalf("%s/%s: %v", c.target, c.profile, err)
+			t.Fatalf("%s/%s: %v", c.target.Name, c.profile, err)
 		}
 		if got != c.want {
-			t.Fatalf("%s/%s: got %q want %q", c.target, c.profile, got, c.want)
+			t.Fatalf("%s/%s: got %q want %q", c.target.Name, c.profile, got, c.want)
 		}
 	}
-	if _, err := firmwarePreset("robot", "fast"); err == nil {
+	if _, err := firmwarePreset(robot, "fast"); err == nil {
 		t.Fatal("未知配置应报错")
 	}
-	if _, err := firmwarePreset("test", "debug"); err == nil {
-		t.Fatal("Bench 目标不接受 debug 配置")
+	if _, err := firmwarePreset(bench, "debug"); err == nil || !strings.Contains(err.Error(), "debug_preset") {
+		t.Fatalf("未配置 debug_preset 的目标应报错，实际: %v", err)
+	}
+}
+
+func TestDefaultBenchTarget(t *testing.T) {
+	manifest, err := config.ParseManifest([]byte(`
+manifest_version = 1
+
+[project]
+name = "Demo"
+type = "robot"
+
+[forge]
+version = "0.5.0"
+min_cli = "0.4.0"
+
+[targets]
+default = "hero"
+
+[targets.hero]
+variant = "competition"
+config = "config/targets/hero.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+
+[targets.rig]
+variant = "bench"
+config = "config/targets/rig.yaml"
+generated_dir = "bench/generated/"
+preset = "arm-bench"
+`), "egaproject.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := defaultBenchTarget(manifest)
+	if err != nil {
+		t.Fatalf("defaultBenchTarget 失败: %v", err)
+	}
+	if got != "rig" {
+		t.Fatalf("defaultBenchTarget = %q，期望 rig", got)
 	}
 }
 

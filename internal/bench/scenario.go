@@ -17,7 +17,7 @@ import (
 )
 
 // ScenarioDirName 是场景文件相对仓库根的目录。
-const ScenarioDirName = "bench/scenarios"
+const ScenarioDirName = "_bench/scenarios"
 
 // BaselineDirName 是基线文件相对仓库根的目录。
 const BaselineDirName = "bench/baseline"

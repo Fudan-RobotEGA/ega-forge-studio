@@ -160,7 +160,7 @@ type robotFragments struct {
 
 func buildRobotFragments(config *Config) robotFragments {
 	namespace := "ega::generated::device_config_ega"
-	if config.Target == "test" {
+	if config.IsBench() {
 		namespace = "ega::generated::device_config_bench"
 	}
 	fragments := robotFragments{}
@@ -271,7 +271,7 @@ func RenderCanConfig(config *Config) string {
 	}
 
 	tag := "ega"
-	if config.Target == "test" {
+	if config.IsBench() {
 		tag = "bench"
 	}
 	// 竞赛与 Bench 各自在自己的生成目录下提供同名的 can_config.hpp，
@@ -449,7 +449,7 @@ func renderTypedTransportHelpers(target *lines, deviceType, direction string) {
 
 func RenderDeviceProtocol(config *Config) string {
 	tag := "robot"
-	if config.Target == "test" {
+	if config.IsBench() {
 		tag = "bench"
 	}
 	guard := "EGA_GENERATED_DEVICE_PROTOCOL_" + strings.ToUpper(tag) + "_HPP"

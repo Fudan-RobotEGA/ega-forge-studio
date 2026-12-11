@@ -14,7 +14,7 @@ const testVersion = "0.1.2-dev"
 func TestRootCommandRegistration(t *testing.T) {
 	root := newRootCommand(&utils.Options{}, testVersion)
 	for _, path := range [][]string{
-		{"version"}, {"update"}, {"sync"}, {"config"}, {"generated"}, {"device"},
+		{"version"}, {"update"}, {"sync"}, {"config"}, {"config", "generate"}, {"device"},
 		{"debug"}, {"var"}, {"bench"}, {"firmware"}, {"doctor"},
 		{"device", "ports"}, {"debug", "monitor"}, {"debug", "send"}, {"debug", "record"},
 		{"bench", "run"}, {"bench", "report"}, {"firmware", "deploy"},
@@ -37,8 +37,8 @@ func TestSyncCommandHelp(t *testing.T) {
 	}
 	help := output.String()
 	for _, text := range []string{
-		"ega sync [version]", "将 EGA-Forge 官方稳定版本合并到当前分支",
-		"ega sync v0.2.0", "ega sync --continue", "ega sync --abort", "--yes",
+		"ega sync [version]", "按 egaproject.toml 同步 EGA-Forge 受管文件",
+		"ega sync v0.5.0", "--yes", "--force",
 	} {
 		if !strings.Contains(help, text) {
 			t.Errorf("sync 帮助缺少 %q：\n%s", text, help)
@@ -81,7 +81,7 @@ func TestRootGlobalOptionsAndVersion(t *testing.T) {
 	if err := root.ParseFlags([]string{"--root", project, "--target", "test", "--format", "json", "--no-update-check"}); err != nil {
 		t.Fatal(err)
 	}
-	want := utils.Options{Root: project, Target: "test", Format: "json", SkipUpdateCheck: true}
+	want := utils.Options{Root: project, Target: "test", Format: "json", SkipUpdateCheck: true, CLIVersion: version}
 	if *settings != want {
 		t.Fatalf("全局选项 = %+v，期望 %+v", *settings, want)
 	}
