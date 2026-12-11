@@ -3,7 +3,6 @@ package commands
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
@@ -52,16 +51,9 @@ func targetFrom(settings *utils.Options, args []string) string {
 }
 
 func resolveConfig(settings *utils.Options, target string) (*config.Config, error) {
-	root := settings.Root
-	if root == "" {
-		workingDirectory, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		root, err = config.FindProjectRoot(workingDirectory)
-		if err != nil {
-			return nil, err
-		}
+	root, err := utils.ProjectRoot(settings)
+	if err != nil {
+		return nil, err
 	}
 	return config.Load(root, target)
 }

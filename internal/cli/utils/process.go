@@ -36,6 +36,9 @@ func RunProcess(executable string, arguments []string, directory string) error {
 // 键名重复时 os/exec 取切片里最后一个，所以追加即可覆盖继承来的值。
 func processEnvironment(root string) []string {
 	environment := os.Environ()
+	if absRoot, err := filepath.Abs(root); err == nil {
+		root = absRoot
+	}
 	temp := filepath.Join(root, "build", "temp")
 	if err := os.MkdirAll(temp, 0o755); err != nil {
 		return environment
@@ -48,10 +51,38 @@ func FormatOpenOCDProgramCommand(artifact string) string {
 	return "program {" + strings.ReplaceAll(artifact, "\\", "/") + "} verify reset exit"
 }
 
-// ProjectRoot 返回项目根目录：优先 --root，否则从当前目录向上查找。
+// ProjectRoot 返回规范化的项目根目录绝对路径：优先 --root，其次 EGA_ROOT，否则从当前目录向上查找。
 func ProjectRoot(settings *Options) (string, error) {
-	if settings.Root != "" {
-		return settings.Root, nil
+	explicit := ""
+	source := ""
+	if settings != nil {
+		if trimmed := strings.TrimSpace(settings.Root); trimmed != "" {
+			explicit = trimmed
+			source = "--root"
+		}
+	}
+	if explicit == "" {
+		if fromEnv := strings.TrimSpace(os.Getenv("EGA_ROOT")); fromEnv != "" {
+			explicit = fromEnv
+			source = "EGA_ROOT"
+		}
+	}
+	if explicit != "" {
+		resolved, err := filepath.Abs(explicit)
+		if err != nil {
+			return "", fmt.Errorf("无法解析 %s 路径 %q: %w", source, explicit, err)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("%s 指定的项目根目录不存在: %s", source, resolved)
+			}
+			return "", fmt.Errorf("无法访问 %s 指定的项目根目录 %s: %w", source, resolved, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s 指定的项目根目录不是目录: %s", source, resolved)
+		}
+		return resolved, nil
 	}
 	workingDirectory, err := os.Getwd()
 	if err != nil {

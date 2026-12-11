@@ -3,6 +3,7 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,6 +22,90 @@ func TestProcessEnvironmentRedirectsTemp(t *testing.T) {
 			t.Fatalf("%s = %q，期望 %q", key, got, want)
 		}
 	}
+}
+
+func TestProcessEnvironmentNormalizesRelativeRoot(t *testing.T) {
+	workspace := t.TempDir()
+	project := filepath.Join(workspace, "forge")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workspace)
+
+	environment := processEnvironment("forge")
+	want := filepath.Join(project, "build", "temp")
+	for _, key := range []string{"TMP", "TEMP", "TMPDIR"} {
+		got := lastValue(environment, key)
+		if !filepath.IsAbs(got) || got != want {
+			t.Fatalf("%s = %q，期望绝对路径 %q", key, got, want)
+		}
+	}
+}
+
+func TestProjectRootResolutionAndValidation(t *testing.T) {
+	workspace := t.TempDir()
+	projectA := makeFakeForgeRoot(t, filepath.Join(workspace, "forge-a"))
+	projectB := makeFakeForgeRoot(t, filepath.Join(workspace, "forge-b"))
+	t.Chdir(workspace)
+
+	// 相对路径 --root 必须转为绝对路径。
+	t.Setenv("EGA_ROOT", projectB)
+	got, err := ProjectRoot(&Options{Root: "forge-a"})
+	if err != nil {
+		t.Fatalf("相对路径 --root 解析失败: %v", err)
+	}
+	if !filepath.IsAbs(got) || got != projectA {
+		t.Fatalf("--root = %q，期望绝对路径 %q", got, projectA)
+	}
+
+	// 未传 --root 时回退 EGA_ROOT。
+	got, err = ProjectRoot(&Options{})
+	if err != nil {
+		t.Fatalf("EGA_ROOT 解析失败: %v", err)
+	}
+	if got != projectB {
+		t.Fatalf("EGA_ROOT = %q，期望 %q", got, projectB)
+	}
+
+	// 两者都未设置时从当前目录向上查找。
+	t.Setenv("EGA_ROOT", "")
+	nested := filepath.Join(projectA, "app", "sub")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+	got, err = ProjectRoot(&Options{})
+	if err != nil {
+		t.Fatalf("向上查找失败: %v", err)
+	}
+	if got != projectA {
+		t.Fatalf("向上查找 = %q，期望 %q", got, projectA)
+	}
+
+	// 不存在的路径应明确报错。
+	if _, err := ProjectRoot(&Options{Root: filepath.Join(workspace, "missing")}); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("期望不存在错误，实际: %v", err)
+	}
+
+	// 传入文件路径（非目录）应明确报错。
+	file := filepath.Join(workspace, "not-a-dir.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProjectRoot(&Options{Root: file}); err == nil || !strings.Contains(err.Error(), "不是目录") {
+		t.Fatalf("期望非目录错误，实际: %v", err)
+	}
+}
+
+func makeFakeForgeRoot(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "config", "targets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "CMakeLists.txt"), []byte("# fake\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // lastValue 取环境变量列表里最后一次出现的值，与 os/exec 的取值规则一致。

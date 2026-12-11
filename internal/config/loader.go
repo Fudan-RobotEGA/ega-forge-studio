@@ -9,19 +9,32 @@ import (
 
 var targetPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
-// FindProjectRoot 从 start 向上查找包含 CMakeLists.txt 的目录。
+// IsProjectRoot 判断 dir 是否为 EGA Forge 项目根目录（同时包含 CMakeLists.txt 与 config/targets 目录）。
+func IsProjectRoot(dir string) bool {
+	cmake, err := os.Stat(filepath.Join(dir, "CMakeLists.txt"))
+	if err != nil || cmake.IsDir() {
+		return false
+	}
+	targets, err := os.Stat(filepath.Join(dir, "config", "targets"))
+	return err == nil && targets.IsDir()
+}
+
+// FindProjectRoot 从 start 向上查找 EGA Forge 项目根目录。
 func FindProjectRoot(start string) (string, error) {
 	current, err := filepath.Abs(start)
 	if err != nil {
 		return "", &ConfigError{Message: err.Error()}
 	}
+	if info, statErr := os.Stat(current); statErr == nil && !info.IsDir() {
+		current = filepath.Dir(current)
+	}
 	for {
-		if info, statErr := os.Stat(filepath.Join(current, "CMakeLists.txt")); statErr == nil && !info.IsDir() {
+		if IsProjectRoot(current) {
 			return current, nil
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return "", &ConfigError{Message: "未找到项目根目录，请在项目目录内执行，或使用 --root 指定目录"}
+			return "", &ConfigError{Message: "未找到项目根目录，请在项目目录内执行，或使用 --root / EGA_ROOT 指定目录"}
 		}
 		current = parent
 	}
