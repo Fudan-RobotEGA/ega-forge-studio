@@ -2,6 +2,13 @@
 
 本文件记录 EGA Forge Studio（`ega` CLI 与 `ega-studio` 桌面端）的独立发布变更。
 
+## 0.5.2
+
+- 规范 `--root` 与项目根目录解析：统一收口到 `utils.ProjectRoot`（支持 `EGA_ROOT` 环境变量回退），将相对路径转为绝对路径并校验目录有效性，修复相对路径 `--root` 下构建与烧录路径双重拼接的问题；改进自动向上查找逻辑，要求同时具备 `CMakeLists.txt` 与 `config/targets`，避免在含子 `CMakeLists.txt` 的目录中误判。
+- 补齐 `ega bench report` 对 `--root` 与 `bench/runs/<运行名>` 的支持，同时保留直接指定本地实验目录的离线使用方式。
+- 改进 `ega firmware`（`build` / `flash` / `deploy`）：提前解析 `CMakePresets.json`（及可选 `CMakeUserPresets.json`）校验预设并计算真实 `binaryDir`；为 `flash` / `deploy` 新增 `--file` 参数以支持指定固件烧录；未找到默认产物 `bin/EGAForge` 时列出可烧录候选（`.elf` / `.hex` 或无后缀 ELF）并引导使用 `--file`。
+- 优化 Windows `ega update` 自我更新体验，静默处理当前进程占用的 `.old` 备份文件。
+
 ## 0.5.1
 
 - 升级 `ega doctor`：支持脱离固件工程目录独立运行，完整检查构建必需工具（`cmake >= 3.22.0`、`ninja`、`arm-none-eabi-gcc/g++/objcopy/size`）与可选工具（`openocd`、`git`），按平台输出可直接执行的安装命令，并支持 `--format json` 与 `--strict`。
