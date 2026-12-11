@@ -9,7 +9,7 @@ import (
 	"egaforge/studio/internal/config"
 )
 
-func TestConfigGenerateCheckSkipsMissingBenchOnAll(t *testing.T) {
+func TestConfigGenerateAndCheckPerTarget(t *testing.T) {
 	root := t.TempDir()
 	const manifest = `manifest_version = 1
 
@@ -50,7 +50,6 @@ preset = "arm-bench"
 	if err := os.WriteFile(filepath.Join(targetsDir, "bench.yaml"), []byte(minimal), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// 提供 app/main.cpp.template 供 robot 首次生成时 scaffold 使用。
 	if err := os.MkdirAll(filepath.Join(root, "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,41 +65,31 @@ preset = "arm-bench"
 		return cmd.Execute()
 	}
 
-	// 仅生成 robot，不生成 bench/generated/。
-	if err := run("generate", "robot"); err != nil {
-		t.Fatalf("生成 robot 失败: %v", err)
+	// 不传 target 时按 [targets].default（robot）生成与检查。
+	if err := run("generate"); err != nil {
+		t.Fatalf("生成默认目标失败: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "bench", "generated")); !os.IsNotExist(err) {
-		t.Fatalf("仅生成 robot 时不应创建 bench/generated")
-	}
-
-	// --check --all 应跳过尚未生成的 bench 目标并通过。
-	if err := run("generate", "--check", "--all"); err != nil {
-		t.Fatalf("generate --check --all 应跳过未生成的 bench 目标，实际失败: %v", err)
+	if err := run("generate", "--check"); err != nil {
+		t.Fatalf("检查默认目标失败: %v", err)
 	}
 
-	// 显式检查 bench 目标时应严格报错。
+	// bench 尚未生成时，检查 bench 应严格报错。
 	if err := run("generate", "--check", "bench"); err == nil {
-		t.Fatal("显式 --check bench 在 bench/generated/ 不存在时应报错")
+		t.Fatal("bench 尚未生成时 --check bench 应报错")
 	}
 
-	// 生成 bench 后，显式与 --all 检查均应通过。
+	// 生成 bench 后检查通过；篡改文件后检查报错。
 	if err := run("generate", "bench"); err != nil {
 		t.Fatalf("生成 bench 失败: %v", err)
 	}
 	if err := run("generate", "--check", "bench"); err != nil {
 		t.Fatalf("生成后 --check bench 失败: %v", err)
 	}
-	if err := run("generate", "--check", "--all"); err != nil {
-		t.Fatalf("生成后 --check --all 失败: %v", err)
-	}
-
-	// 篡改已存在的 bench 生成文件后，--check --all 必须报错。
 	canHeader := filepath.Join(root, "bench", "generated", "can_config.hpp")
 	if err := os.WriteFile(canHeader, []byte("// drifted\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := run("generate", "--check", "--all"); err == nil {
-		t.Fatal("bench/generated/ 存在且内容漂移时，--check --all 应报错")
+	if err := run("generate", "--check", "bench"); err == nil {
+		t.Fatal("bench/generated/ 内容漂移时 --check bench 应报错")
 	}
 }

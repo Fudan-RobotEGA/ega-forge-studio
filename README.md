@@ -51,7 +51,7 @@ ega update --studio     # 安装或更新 Windows 桌面端
 ega version                         # 查看当前版本与平台
 ega doctor                          # 检查本机开发与烧录环境
 ega config check                    # 校验默认目标配置（[targets].default）
-ega config generate --check --all   # 检查生成代码是否与配置同步
+ega config generate --check         # 检查默认目标生成代码是否与配置同步
 ega firmware build bench            # 按 egaproject.toml 声明构建 Bench 目标
 ega --help                          # 查看全部子命令
 ```

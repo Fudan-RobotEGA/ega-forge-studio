@@ -6,7 +6,7 @@
 
 - 新增 `egaproject.toml` 项目总清单解析与校验：以 `egaproject.toml` 作为项目根目录识别与单一事实来源，接入 `manifest_version` 与 `[forge].min_cli` SemVer 版本门禁（不再兼容无 `egaproject.toml` 的旧工程）。
 - 全链路切换为 `[targets]` + `variant` 声明式驱动：`config`、`firmware`、`bench` 等命令均从 `egaproject.toml` 读取目标配置、生成目录、`variant`（`competition` / `bench`）及 CMake 预设，并在调用 `cmake --preset` 时显式透传 `-DEGA_CONFIG_TARGET` 与 `-DEGA_FIRMWARE_VARIANT`。
-- 适配 Bench 目录重构：标准实验场景默认目录迁至 `_bench/scenarios/`；将 `ega generated check` 合并为 `ega config generate --check`（移除顶层 `ega generated`），并在 `--check --all` 时自动跳过尚未按需生成的 `bench/generated/`。
+- 适配 Bench 目录重构：标准实验场景默认目录迁至 `_bench/scenarios/`；将 `ega generated check` 合并为 `ega config generate --check`（移除顶层 `ega generated` 以及多目标共享目录易冲突的 `--all` 参数，按目标逐个生成与校验）。
 - 重写 `ega sync` 为基于 `[sync].managed` / `[sync].exclude` 的类 `.gitignore` 路径规则同步（锚定项目根目录，支持 `dir/`、单文件、`*`、`?`、`**`）：增加 `type = "forge"` 模板仓保护、受管路径脏改动拦截、`--force` 强制覆盖、路径越界与符号链接防逃逸保护，并在同步完成后原地更新 `[forge].version`；后台更新提示同步改读 `[forge].version` 与 `[forge].upstream`。
 - 移除独立快照 `testdata/project/` 及依赖它的旧测试，新增 `references/EGA-Forge` submodule 供后续开发参考。
 
