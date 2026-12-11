@@ -50,7 +50,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "ega",
-		Short:         "EGA Forge 项目配置、固件和 Debug 工具",
+		Short:         "EGA-Forge 项目配置、固件和 Debug 工具",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

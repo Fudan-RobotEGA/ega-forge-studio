@@ -47,7 +47,7 @@ func NewSyncCommand(settings *utils.Options, version string) *cobra.Command {
 	var abort bool
 	command := &cobra.Command{
 		Use:   "sync [version]",
-		Short: "将 Forge 官方稳定版本合并到当前分支",
+		Short: "将 EGA-Forge 官方稳定版本合并到当前分支",
 		Args:  cobra.MaximumNArgs(1),
 		Example: strings.Join([]string{
 			"  ega sync",
@@ -316,7 +316,7 @@ func CheckForUpdate(root, currentVersion string) {
 	current, currentOK := parseVersionTag(currentVersion)
 	available, availableOK := parseVersionTag(latest)
 	if currentOK && availableOK && compareVersionTags(available, current) > 0 {
-		fmt.Fprintf(os.Stderr, "\nEGA Forge 有新版本 %s（当前 %s）。运行 ega sync 查看并合并更新。\n", latest, currentVersion)
+		fmt.Fprintf(os.Stderr, "\nEGA-Forge 有新版本 %s（当前 %s）。运行 ega sync 查看并合并更新。\n", latest, currentVersion)
 	}
 }
 

@@ -21,7 +21,7 @@ func NewUpdateCommand(currentVersion string) *cobra.Command {
 
 	command := &cobra.Command{
 		Use:   "update [version]",
-		Short: "更新 ega CLI 与 EGA Studio 到最新或指定版本",
+		Short: "更新 EGA-CLI 与 EGA-Studio 到最新或指定版本",
 		Args:  cobra.MaximumNArgs(1),
 		Example: strings.Join([]string{
 			"  ega update",
@@ -50,8 +50,8 @@ func NewUpdateCommand(currentVersion string) *cobra.Command {
 	}
 
 	command.Flags().BoolVar(&checkOnly, "check", false, "仅检查是否有新版本，不下载安装")
-	command.Flags().BoolVar(&cliOnly, "cli-only", false, "仅更新 CLI，跳过 EGA Studio 桌面端")
-	command.Flags().BoolVar(&withStudio, "studio", false, "同时安装或更新 EGA Studio 桌面端（Windows）")
+	command.Flags().BoolVar(&cliOnly, "cli-only", false, "仅更新 EGA-CLI，跳过 EGA-Studio 桌面端")
+	command.Flags().BoolVar(&withStudio, "studio", false, "同时安装或更新 EGA-Studio 桌面端（Windows）")
 	command.Flags().BoolVar(&force, "force", false, "即使已是目标版本也强制重新安装")
 	return command
 }
@@ -109,20 +109,20 @@ func runSelfUpdateWithDependencies(cmd *cobra.Command, req selfUpdateRequest, de
 	if !req.CLIOnly && studioSupported {
 		_, statErr := os.Stat(studioTarget)
 		if statErr != nil && !os.IsNotExist(statErr) {
-			return fmt.Errorf("检查 EGA Studio 安装失败：%w", statErr)
+			return fmt.Errorf("检查 EGA-Studio 安装失败：%w", statErr)
 		}
 		if req.WithStudio || statErr == nil {
 			// Studio 与 CLI 共用 Release 标签；仅在成功安装后记录该标签。
 			// 旧安装缺少记录时补装一次，部分更新失败时保留旧记录以便重试。
 			installedTag, readErr := os.ReadFile(studioVersionPath)
 			if readErr != nil && !os.IsNotExist(readErr) {
-				return fmt.Errorf("读取 EGA Studio 安装版本失败：%w", readErr)
+				return fmt.Errorf("读取 EGA-Studio 安装版本失败：%w", readErr)
 			}
 			studioCmp, studioComparable := utils.CompareSemver(string(installedTag), targetVersion)
 			updateStudio = req.WithStudio || req.Force || req.Requested != "" || !studioComparable || studioCmp < 0
 		}
 	} else if req.WithStudio && !studioSupported {
-		_, _ = fmt.Fprintf(out, "当前平台 %s/%s 暂不提供 EGA Studio 桌面端预编译资产，已跳过桌面端更新。\n", deps.goos, deps.goarch)
+		_, _ = fmt.Fprintf(out, "当前平台 %s/%s 暂不提供 EGA-Studio 桌面端预编译资产，已跳过桌面端更新。\n", deps.goos, deps.goarch)
 	}
 
 	if req.CheckOnly {
@@ -151,7 +151,7 @@ func runSelfUpdateWithDependencies(cmd *cobra.Command, req selfUpdateRequest, de
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "正在下载并更新 CLI（%s）...\n", cliAsset)
+		_, _ = fmt.Fprintf(out, "正在下载并更新 EGA-CLI（%s）...\n", cliAsset)
 		if err := deps.install(utils.SelfUpdateAssetOptions{
 			Tag: tag, AssetName: cliAsset, ExpectedHash: checksums[cliAsset],
 			TargetPath: cliTarget, CacheDir: filepath.Join(egaHome, "cli", "cache"),
@@ -159,22 +159,22 @@ func runSelfUpdateWithDependencies(cmd *cobra.Command, req selfUpdateRequest, de
 		}); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "已更新 CLI 到 %s（%s）\n", tag, cliTarget)
+		_, _ = fmt.Fprintf(out, "已更新 EGA-CLI 到 %s（%s）\n", tag, cliTarget)
 	}
 
 	if updateStudio {
-		_, _ = fmt.Fprintf(out, "正在下载并更新 EGA Studio（%s）...\n", studioAsset)
+		_, _ = fmt.Fprintf(out, "正在下载并更新 EGA-Studio（%s）...\n", studioAsset)
 		if err := deps.install(utils.SelfUpdateAssetOptions{
 			Tag: tag, AssetName: studioAsset, ExpectedHash: checksums[studioAsset],
 			TargetPath: studioTarget, CacheDir: filepath.Join(egaHome, "studio", "cache"),
 			GOOS: deps.goos,
 		}); err != nil {
-			return fmt.Errorf("更新 EGA Studio 失败（请先关闭正在运行的 EGA Studio 后重试）：%w", err)
+			return fmt.Errorf("更新 EGA-Studio 失败（请先关闭正在运行的 EGA-Studio 后重试）：%w", err)
 		}
 		if err := os.WriteFile(studioVersionPath, []byte(tag+"\n"), 0o644); err != nil {
-			return fmt.Errorf("记录 EGA Studio 安装版本失败，请重新运行 ega update：%w", err)
+			return fmt.Errorf("记录 EGA-Studio 安装版本失败，请重新运行 ega update：%w", err)
 		}
-		_, _ = fmt.Fprintf(out, "已更新 EGA Studio 到 %s（%s）\n", tag, studioTarget)
+		_, _ = fmt.Fprintf(out, "已更新 EGA-Studio 到 %s（%s）\n", tag, studioTarget)
 	}
 
 	return nil

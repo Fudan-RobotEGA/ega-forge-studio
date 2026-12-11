@@ -429,7 +429,7 @@ func verifyStagedCLIVersion(stagedPath, expectedVersion string) error {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("新版本 CLI 冒烟校验失败：%w（%s）", err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("新版本 EGA-CLI 冒烟校验失败：%w（%s）", err, strings.TrimSpace(out.String()))
 	}
 	output := strings.TrimSpace(out.String())
 	return verifyCLIVersionOutput(output, expectedVersion)
@@ -446,7 +446,7 @@ func verifyCLIVersionOutput(output, expectedVersion string) error {
 	trimmed := strings.TrimSpace(output)
 	if expectedVersion == "" {
 		if trimmed == "" {
-			return errors.New("新版本 CLI version 输出为空")
+			return errors.New("新版本 EGA-CLI version 输出为空")
 		}
 		return nil
 	}
@@ -458,7 +458,7 @@ func verifyCLIVersionOutput(output, expectedVersion string) error {
 			}
 		}
 	}
-	return fmt.Errorf("新版本 CLI 输出 %q 与目标版本 %s 不一致", output, expectedVersion)
+	return fmt.Errorf("新版本 EGA-CLI 输出 %q 与目标版本 %s 不一致", output, expectedVersion)
 }
 
 func copyFile(src, dst string) error {

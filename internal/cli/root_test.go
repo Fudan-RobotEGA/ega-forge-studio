@@ -37,7 +37,7 @@ func TestSyncCommandHelp(t *testing.T) {
 	}
 	help := output.String()
 	for _, text := range []string{
-		"ega sync [version]", "将 Forge 官方稳定版本合并到当前分支",
+		"ega sync [version]", "将 EGA-Forge 官方稳定版本合并到当前分支",
 		"ega sync v0.2.0", "ega sync --continue", "ega sync --abort", "--yes",
 	} {
 		if !strings.Contains(help, text) {
