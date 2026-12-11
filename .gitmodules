@@ -1,0 +1,4 @@
+[submodule "references/EGA-Forge"]
+	path = references/EGA-Forge
+	url = https://github.com/Fudan-RobotEGA/EGA-Forge.git
+	branch = main
