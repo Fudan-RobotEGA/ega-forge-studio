@@ -153,6 +153,10 @@ func TestResolveFirmwareArtifact(t *testing.T) {
 	if err := os.WriteFile(mapFile, []byte("linker map"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	rawBin := filepath.Join(binDir, "EGAForge.bin")
+	if err := os.WriteFile(rawBin, []byte{0x00, 0x01, 0x02, 0x03}, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_, err := resolveFirmwareArtifact(binaryDir, "")
 	if err == nil {
 		t.Fatal("缺少默认 EGAForge 时不应静默选中其他文件")
@@ -161,8 +165,8 @@ func TestResolveFirmwareArtifact(t *testing.T) {
 	if !strings.Contains(msg, otherELF) || !strings.Contains(msg, heroHex) || !strings.Contains(msg, "--file") {
 		t.Fatalf("错误提示应列出可烧录候选与 --file 说明，实际:\n%s", msg)
 	}
-	if strings.Contains(msg, mapFile) {
-		t.Fatalf("不应把 .map 文件列为可烧录候选，实际:\n%s", msg)
+	if strings.Contains(msg, mapFile) || strings.Contains(msg, rawBin) {
+		t.Fatalf("不应把 .map 或裸 .bin 文件列为可烧录候选，实际:\n%s", msg)
 	}
 
 	// 存在默认 EGAForge 时直接命中。

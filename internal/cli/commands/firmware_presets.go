@@ -195,7 +195,8 @@ func resolveFirmwareArtifact(binaryDir, explicitFile string) (string, error) {
 	return "", fmt.Errorf("未找到默认固件产物 %s（请先运行 ega firmware build，或使用 --file <路径> 指定固件文件）", expected)
 }
 
-// discoverFlashableCandidates 列出构建目录中可供烧录的候选固件（.elf/.bin/.hex 或无后缀 ELF）。
+// discoverFlashableCandidates 列出构建目录中可供 OpenOCD 直接烧录的候选固件（.elf/.hex 或无后缀 ELF）。
+// 裸 .bin 文件不含加载地址信息，无法直接传给 OpenOCD program 命令，不作为推荐候选。
 func discoverFlashableCandidates(binaryDir string) []string {
 	dirs := []string{filepath.Join(binaryDir, "bin"), binaryDir}
 	seen := make(map[string]bool)
@@ -226,7 +227,7 @@ func discoverFlashableCandidates(binaryDir string) []string {
 func isFlashableCandidate(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".elf", ".bin", ".hex":
+	case ".elf", ".hex":
 		return true
 	case "":
 		return hasELFMagic(path)
