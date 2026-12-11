@@ -56,7 +56,8 @@
 
 - 运行 Go / npm / Vite / Wails 命令前，将临时目录与缓存统一指向 `.temp/`，避免污染系统目录或仓库根目录。
 - 保留 `studio/frontend/dist/.gitkeep`（源码检出时 `go:embed` 依赖该目录）；不要往跟踪目录写入构建产物、前端 `dist`、`wailsjs` 或 `.syso`。
-- Wails 桌面端构建必须在 `.temp/studio/` 中 staging 后执行，再拷贝 `ega-studio.exe` 到 `build/bin/`（避免污染源码树）。
+- 修改完代码后，直接将最新编译产物输出到 `build/bin/` 并覆盖已有产物（如 `build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`、`build/bin/ega-studio-windows-amd64.exe`）作为标准行为，确保本地验证拿到最新二进制；`build/bin/` 已被 Git 忽略。
+- Wails 桌面端构建必须在 `.temp/studio/` 中 staging 后执行，再拷贝 `ega-studio.exe`（或 `ega-studio-windows-amd64.exe`）到 `build/bin/`（避免污染源码树）。
 - 遵循 `.gitattributes`：除 `*.cmd` 为 CRLF 外，所有源码、配置、文档、脚本及 `testdata/**` 统一使用 **LF** 换行符。
 
 ## 五、分层验证门禁（按改动范围执行，不必每次全量）
@@ -76,7 +77,7 @@ New-Item -ItemType Directory -Force $tmp, $env:GOCACHE, $env:npm_config_cache, '
 
 | 改动范围 | 必跑验证 |
 | --- | --- |
-| `cmd/**`、`internal/**`、`tests/**`、`testdata/**` | 1. `gofmt -l` 检查改动 Go 文件<br>2. `go vet ./...`<br>3. `go test`（至少跑受影响包；跨模块改动跑 `./...`）<br>4. 编译校验：Windows CLI 与 Linux amd64 CLI（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`）均需编过；涉及 OS 适配代码时可追加 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o .temp/ega-darwin ./cmd/ega` |
+| `cmd/**`、`internal/**`、`tests/**`、`testdata/**` | 1. `gofmt -l` 检查改动 Go 文件<br>2. `go vet ./...`<br>3. `go test`（至少跑受影响包；跨模块改动跑 `./...`）<br>4. 编译校验：Windows CLI 与 Linux amd64 CLI（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`）均需编过，并将对应产物直接输出覆盖到 `build/bin/`（如 `build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`）；涉及 OS 适配代码时可追加 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o build/bin/ega-darwin-arm64 ./cmd/ega` |
 | `studio/frontend/**` | `npm --prefix studio/frontend run build`（包含 `vue-tsc --noEmit` 与 Vite 构建） |
 | `studio/*.go`、`studio/wails.json`、`build/windows/*` | 1. `gofmt -l` + `go vet ./studio` + `go test ./studio`<br>2. 改动绑定/窗口/打包配置时，按 `README.md` 在 `.temp/studio/` 执行 `wails build` 验证打包 |
 | `go.mod` / `go.sum` | 额外执行 `go mod verify` |
