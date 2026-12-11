@@ -2,7 +2,8 @@ package commands
 
 import (
 	"fmt"
-	"path/filepath"
+	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -50,18 +51,38 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 	var probe string
 	var adapterSpeed int
 	var profile string
+	var firmwareFile string
 	command := &cobra.Command{
 		Use:   action + " [target]",
 		Short: firmwareDescriptions[action],
 		RunE: func(_ *cobra.Command, args []string) error {
 			selected := targetFrom(settings, args)
-			preset, err := firmwarePreset(selected, profile)
-			if err != nil {
-				return err
-			}
-			root, err := utils.ProjectRoot(settings)
-			if err != nil {
-				return err
+			explicitFile := strings.TrimSpace(firmwareFile)
+			standaloneFlash := action == "flash" && explicitFile != ""
+
+			var preset, root, binaryDir string
+			var err error
+			if standaloneFlash {
+				root, err = utils.ProjectRoot(settings)
+				if err != nil {
+					if (settings != nil && strings.TrimSpace(settings.Root) != "") || strings.TrimSpace(os.Getenv("EGA_ROOT")) != "" {
+						return err
+					}
+					root = os.TempDir()
+				}
+			} else {
+				preset, err = firmwarePreset(selected, profile)
+				if err != nil {
+					return err
+				}
+				root, err = utils.ProjectRoot(settings)
+				if err != nil {
+					return err
+				}
+				binaryDir, err = resolveCMakePresetBinaryDir(root, preset)
+				if err != nil {
+					return err
+				}
 			}
 
 			requiredCategories := make([]utils.ToolCategory, 0, 2)
@@ -87,7 +108,10 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 			}
 
 			if action != "build" {
-				artifact := filepath.Join(root, "build", preset, "bin", "EGAForge")
+				artifact, err := resolveFirmwareArtifact(binaryDir, explicitFile)
+				if err != nil {
+					return err
+				}
 				arguments := []string{"-f", "interface/cmsis-dap.cfg", "-c", "transport select swd"}
 				if probe == "stlink" {
 					arguments = []string{"-f", "interface/stlink.cfg", "-c", "transport select hla_swd"}
@@ -101,7 +125,11 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 				if err := utils.RunProcess("openocd", arguments, root); err != nil {
 					return err
 				}
-				fmt.Println(utils.FormatStatus("OK", "目标 "+selected+" 烧录完成"))
+				label := "目标 " + selected
+				if standaloneFlash {
+					label = artifact
+				}
+				fmt.Println(utils.FormatStatus("OK", label+" 烧录完成"))
 			}
 			return nil
 		},
@@ -110,5 +138,8 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 	command.Flags().IntVar(&adapterSpeed, "adapter-speed", 10000, "SWD 时钟频率，单位 kHz")
 	command.Flags().StringVar(&profile, "profile", "release",
 		"构建配置：release（-O2 -g3，比赛与采集默认）或 debug（-O0 -g3，可单步）")
+	if action != "build" {
+		command.Flags().StringVar(&firmwareFile, "file", "", "指定要烧录的固件文件路径；未指定时默认使用构建目录中的 bin/EGAForge")
+	}
 	return command
 }
