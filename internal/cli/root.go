@@ -54,7 +54,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().StringVar(&settings.Root, "root", "", "项目根目录；未指定时依次使用 EGA_ROOT 或从当前目录向上查找")
+	root.PersistentFlags().StringVar(&settings.Root, "root", "", "项目根目录；默认从当前目录向上查找")
 	root.PersistentFlags().StringVar(&settings.Target, "target", "robot", "默认配置目标")
 	root.PersistentFlags().StringVar(&settings.Format, "format", "human", "输出格式：human、json 或 jsonl")
 	root.PersistentFlags().BoolVar(&settings.SkipUpdateCheck, "no-update-check", false, "本次跳过版本检查")

@@ -34,7 +34,7 @@ func FindProjectRoot(start string) (string, error) {
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return "", &ConfigError{Message: "未找到项目根目录，请在项目目录内执行，或使用 --root / EGA_ROOT 指定目录"}
+			return "", &ConfigError{Message: "未找到项目根目录，请在项目目录内执行，或使用 --root 指定目录"}
 		}
 		current = parent
 	}
