@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -394,8 +393,8 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 	}
 
 	fmt.Println(utils.FormatStatus("OK", fmt.Sprintf(
-		"已同步受管路径到 %s（更新 %d 个文件，清理 %d 个旧文件，跳过 %d 个豁免文件）",
-		targetTag.name, stats.updated, stats.removed, stats.skipped,
+		"已同步受管路径到 %s（更新 %d 个文件，未变更 %d 个，清理 %d 个旧文件，跳过 %d 个豁免文件）",
+		targetTag.name, stats.updated, stats.unchanged, stats.removed, stats.skipped,
 	)))
 	return nil
 }
@@ -624,9 +623,10 @@ func dirtyManagedFiles(absRoot string, managed, exclude []syncRule) ([]string, e
 }
 
 type syncStats struct {
-	updated int
-	removed int
-	skipped int
+	updated   int
+	unchanged int
+	removed   int
+	skipped   int
 }
 
 // applyManagedSync 严格在 absDstRoot 范围内按 managed/exclude 规则镜像同步上游文件。
@@ -779,10 +779,15 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncRule
 		if err != nil {
 			return stats, err
 		}
-		if err := copySyncFile(srcFile, dstFile, upstreamFiles[repoRel]); err != nil {
+		changed, err := copySyncFile(srcFile, dstFile, upstreamFiles[repoRel])
+		if err != nil {
 			return stats, err
 		}
-		stats.updated++
+		if changed {
+			stats.updated++
+		} else {
+			stats.unchanged++
+		}
 	}
 	return stats, nil
 }
@@ -823,29 +828,27 @@ func safeJoinWithinRoot(absRoot, repoRel string) (string, error) {
 	return target, nil
 }
 
-func copySyncFile(srcPath, dstPath string, mode fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return fmt.Errorf("创建目录 %s 失败: %w", filepath.Dir(dstPath), err)
-	}
-	in, err := os.Open(srcPath)
+// copySyncFile 将 srcPath 复制到 dstPath；若目标文件内容已完全一致则跳过写入，
+// 保留原修改时间以避免触发不必要的防病毒锁文件与 CMake 全量重编。
+func copySyncFile(srcPath, dstPath string, mode fs.FileMode) (bool, error) {
+	srcBytes, err := os.ReadFile(srcPath)
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer func() { _ = in.Close() }()
-
+	if dstBytes, readErr := os.ReadFile(dstPath); readErr == nil && bytes.Equal(dstBytes, srcBytes) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return false, fmt.Errorf("创建目录 %s 失败: %w", filepath.Dir(dstPath), err)
+	}
 	perm := mode.Perm()
 	if perm == 0 {
 		perm = 0o644
 	}
-	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-	if err != nil {
-		return err
+	if err := os.WriteFile(dstPath, srcBytes, perm); err != nil {
+		return false, err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
+	return true, nil
 }
 
 func normalizeSyncRelPath(raw string) string {

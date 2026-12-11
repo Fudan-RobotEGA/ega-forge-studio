@@ -419,3 +419,53 @@ func TestSafeJoinWithinRootRejectsEscape(t *testing.T) {
 		t.Fatalf("safeJoinWithinRoot = %q，期望 %q", got, want)
 	}
 }
+
+func TestCopySyncFileSkipsUnchangedContent(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.txt")
+	dst := filepath.Join(dir, "dst.txt")
+	if err := os.WriteFile(src, []byte("same content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("same content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(dst, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := copySyncFile(src, dst, 0o644)
+	if err != nil {
+		t.Fatalf("copySyncFile 失败: %v", err)
+	}
+	if changed {
+		t.Fatal("内容一致时应跳过写入并返回 changed=false")
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Fatalf("内容一致时不应刷新 mtime: got=%v want=%v", info.ModTime(), oldTime)
+	}
+
+	// 上游内容变更时必须真正覆写并返回 changed=true。
+	if err := os.WriteFile(src, []byte("updated content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err = copySyncFile(src, dst, 0o644)
+	if err != nil {
+		t.Fatalf("copySyncFile 更新失败: %v", err)
+	}
+	if !changed {
+		t.Fatal("内容变更时应返回 changed=true")
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "updated content\n" {
+		t.Fatalf("更新后内容 = %q", string(got))
+	}
+}
