@@ -7,7 +7,7 @@ import (
 )
 
 func TestFindProjectRootUsesManifestFile(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Clean(t.TempDir())
 	if err := os.WriteFile(ManifestPath(root), []byte(validManifestSample), 0o644); err != nil {
 		t.Fatal(err)
 	}
