@@ -12,13 +12,14 @@
 
 ## 一、项目概览与目录结构
 
-本项目是 EGA Forge 上位机源码仓库（Go module：`egaforge/studio`，Go 1.26+），同时包含命令行工具 **ega** 与桌面端 **ega-studio**（Wails v2 + Vue 3 + TypeScript + Vite）：
+本项目是 EGA-Forge 上位机源码仓库（Go module：`egaforge/studio`，Go 1.26+），同时包含命令行工具 **EGA-CLI**（`ega`）与桌面端 **EGA-Studio**（`ega-studio`，Wails v2 + Vue 3 + TypeScript + Vite）：
 
 - `cmd/ega/`：CLI 可执行程序入口，保留 `main.Version` 构建参数注入，产物为 Windows `ega.exe` / Linux `ega`。
 - `internal/cli/`：Cobra 根命令装配与执行，`commands/` 存放子命令，`utils/` 存放共用辅助逻辑。
 - `internal/{bench,config,daq,protocol,session,transport}/`：CLI 与桌面端共享核心逻辑。
 - `studio/`：Wails 桌面端 Go 代码（`main.App` 绑定与 `//go:embed all:frontend/dist`）及前端 `studio/frontend/`，产物为 `ega-studio.exe`。
-- `*_test.go`：单元测试与被测源码同目录；`testdata/` 集中保存跨包共享样例与 golden 基线。
+- `*_test.go`：单元测试与被测源码同目录；`testdata/config/` 保存配置错误校验基线。
+- `references/EGA-Forge/`：跟踪 `EGA-Forge` 仓库 `main` 分支的 Git submodule，仅供开发查阅与手动验证参考（单元测试不得依赖）。
 - `build/`：已跟踪的 `build/appicon.png` 与 `build/windows/*` 为打包资源，`build/bin/` 为最终构建输出；整个目录保持 Git 忽略规则。
 - `.temp/`：本地临时文件、Go/npm/Vite 缓存、前端构建输出（`.temp/frontend/`）、Wails 打包目录（`.temp/studio/`）和对照报告（Git 忽略）。
 
@@ -33,7 +34,8 @@
    - 前端通过 `studio/frontend/src/api.ts` 封装 `window.go.main.App` 与 `window.runtime`，保持现有绑定方式。
    - 修改 `studio/*.go` 中暴露给前端的方法名、参数、返回值或 JSON 字段时，必须同步更新 `studio/frontend/src/api.ts` 及相关 TS 类型与组件。
 3. **配置与设备表一致性**
-   - 修改配置 schema、设备型号、状态机或生成器逻辑时，需同步检查 `internal/config/`、前端配置模型/组件（`studio/frontend/src/`）与 `testdata/` 的一致性。
+   - `EGA-CLI` 以固件工程根目录 `egaproject.toml` 为单一事实来源驱动项目定位、`min_cli` 版本校验、`[targets]` + `variant` 配置/生成/构建以及 `[sync]` 受管路径同步（Fail Fast，不兼容无 `egaproject.toml` 的旧工程）。
+   - 修改配置 schema、设备型号、状态机或生成器逻辑时，需同步检查 `internal/config/`、前端配置模型/组件（`studio/frontend/src/`）与 `testdata/config/` 的一致性。
 4. **跨平台兼容性（Windows + Linux，兼顾后续 macOS）**
    - `cmd/ega/` 与 `internal/` 必须始终保证 **Windows** 与 **Linux amd64（`CGO_ENABLED=0`）** 可正常编译，同时避免引入阻碍后续 **macOS（`darwin`）** 适配的写法。
    - 路径拼接统一使用 `path/filepath`，不硬编码 `\` 或盘符假设；OS 专属实现必须通过构建标签或文件后缀（`_windows.go`、`_unix.go` / `_linux.go` / `_darwin.go`）隔离。
