@@ -151,12 +151,20 @@ func ResolveSelfUpdateTag(requested string) (string, error) {
 	if strings.TrimSpace(requested) != "" {
 		return NormalizeReleaseTag(requested)
 	}
+	return ResolveSelfUpdateTagWithin(selfUpdateHTTPTimeout)
+}
+
+// ResolveSelfUpdateTagWithin 在指定超时内解析最新稳定 Release 标签，供后台静默更新检查使用。
+func ResolveSelfUpdateTagWithin(timeout time.Duration) (string, error) {
+	if timeout <= 0 {
+		timeout = selfUpdateHTTPTimeout
+	}
 	if selfUpdateLatestPageURL != "" && selfUpdateAPIBase == "https://api.github.com/repos/"+selfUpdateRepository {
-		if tag, ok := resolveLatestTagByRedirect(selfUpdateLatestPageURL); ok {
+		if tag, ok := resolveLatestTagByRedirectWithin(selfUpdateLatestPageURL, timeout); ok {
 			return tag, nil
 		}
 	}
-	client := &http.Client{Timeout: selfUpdateHTTPTimeout}
+	client := &http.Client{Timeout: timeout}
 	request, err := http.NewRequest(http.MethodGet, selfUpdateAPIBase+"/releases/latest", nil)
 	if err != nil {
 		return "", err
@@ -187,9 +195,9 @@ func ResolveSelfUpdateTag(requested string) (string, error) {
 	return tag, nil
 }
 
-func resolveLatestTagByRedirect(latestURL string) (string, bool) {
+func resolveLatestTagByRedirectWithin(latestURL string, timeout time.Duration) (string, bool) {
 	client := &http.Client{
-		Timeout: selfUpdateHTTPTimeout,
+		Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

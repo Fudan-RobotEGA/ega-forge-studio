@@ -2,9 +2,7 @@ package commands
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,48 +254,49 @@ func TestSyncRejectsForgeTemplateRepo(t *testing.T) {
 
 func TestCheckForUpdateUsesManifestVersionAndCaches(t *testing.T) {
 	project, _ := newSyncFixture(t, config.ProjectTypeRobot, nil)
-
-	needed, file, err := shouldCheckForUpdate(project)
+	home := t.TempDir()
+	manifest, err := config.LoadManifest(project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !needed {
-		t.Fatal("首次应执行检查")
+	upstream := manifest.UpstreamURL()
+
+	// 首次后台刷新：从真实本地 git fixture 探测最新 tag 并写入统一缓存。
+	runBackgroundUpdateCheck(backgroundCheckRequest{
+		HomeDir:       home,
+		ForgeUpstream: upstream,
+		ForgeRoot:     project,
+		ResolveForge:  latestStableTagWithin,
+	})
+
+	var stderr bytes.Buffer
+	spawned := false
+	NotifyAndRefreshUpdates(UpdateCheckOptions{
+		CLIVersion:  "0.6.1-dev",
+		ProjectRoot: project,
+		HomeDir:     home,
+		Stderr:      &stderr,
+		Spawn: func(_ []string) error {
+			spawned = true
+			return nil
+		},
+	})
+	if spawned {
+		t.Fatal("24 小时有效缓存内不应再次触发后台检查")
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "EGA-Forge 有新版本 v0.2.0") || !strings.Contains(msg, "当前 0.1.0") || !strings.Contains(msg, "ega sync") {
+		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", msg)
 	}
 
-	original := os.Stderr
-	reader, writer, err := os.Pipe()
+	cacheFile, err := updateCheckCacheFile(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Stderr = writer
-	CheckForUpdate(project)
-	_ = writer.Close()
-	os.Stderr = original
-	message, _ := io.ReadAll(reader)
-	_ = reader.Close()
-	if !strings.Contains(string(message), "有新版本 v0.2.0") || !strings.Contains(string(message), "当前 0.1.0") {
-		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", string(message))
-	}
-
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatalf("检查后应写入缓存 %s: %v", file, err)
-	}
-	var cache updateCheckCache
-	if err := json.Unmarshal(data, &cache); err != nil {
-		t.Fatalf("缓存不是合法 JSON: %v", err)
-	}
-	if cache.Latest != "v0.2.0" || cache.CheckedAt <= 0 {
-		t.Fatalf("缓存内容不对: %+v", cache)
-	}
-
-	needed, _, err = shouldCheckForUpdate(project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if needed {
-		t.Fatal("24 小时内不应重复检查")
+	state := readUpdateCheckState(cacheFile)
+	entry := state.Forge[upstream]
+	if entry.Latest != "v0.2.0" || entry.CheckedAt <= 0 || entry.Failed {
+		t.Fatalf("缓存内容不对: %+v", entry)
 	}
 }
 

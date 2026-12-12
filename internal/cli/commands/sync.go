@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,14 +30,7 @@ import (
 )
 
 const (
-	// updateCheckInterval 是检查成功后的缓存有效期。
-	updateCheckInterval = 24 * time.Hour
-	// updateCheckFailureInterval 是检查失败后的重试间隔：失败也要记缓存，
-	// 否则每次命令退出前都会重付一次网络超时。
-	updateCheckFailureInterval = 6 * time.Hour
-	// updateCheckTimeout 只约束命令结束后的顺带检查。
-	updateCheckTimeout = 2 * time.Second
-	updateGitTimeout   = 30 * time.Second
+	updateGitTimeout = 30 * time.Second
 )
 
 // NewSyncCommand 创建基于 egaproject.toml 受管路径的项目同步命令。
@@ -121,22 +113,6 @@ func gitCapture(directory string, timeout time.Duration, extraEnvironment []stri
 	return result, fmt.Errorf("无法执行 git: %w", runError)
 }
 
-// gitText 执行一条必须成功的 git 命令，返回去掉首尾空白的标准输出。
-func gitText(directory string, arguments ...string) (string, error) {
-	result, err := gitCapture(directory, updateGitTimeout, nil, arguments...)
-	if err != nil {
-		return "", err
-	}
-	if result.code != 0 {
-		message := strings.TrimSpace(result.stderr)
-		if message == "" {
-			message = "git " + strings.Join(arguments, " ") + " 执行失败"
-		}
-		return "", errors.New(message)
-	}
-	return strings.TrimSpace(result.stdout), nil
-}
-
 func nonInteractiveGitEnv() []string {
 	sshCommand := os.Getenv("GIT_SSH_COMMAND")
 	if sshCommand != "" {
@@ -213,84 +189,6 @@ func latestStableTagWithin(root, url string, timeout time.Duration) (string, err
 	return tags[len(tags)-1].name, nil
 }
 
-// gitPath 把 --git-path 的相对结果补成绝对路径。
-func gitPath(root, name string) (string, error) {
-	value, err := gitText(root, "rev-parse", "--git-path", name)
-	if err != nil {
-		return "", err
-	}
-	if filepath.IsAbs(value) {
-		return value, nil
-	}
-	return filepath.Join(root, value), nil
-}
-
-type updateCheckCache struct {
-	CheckedAt int64  `json:"checkedAt"`
-	Latest    string `json:"latest,omitempty"`
-	// Failed 表示上次检查没走通（网络或更新源问题），下次按短间隔重试。
-	Failed bool `json:"failed,omitempty"`
-}
-
-func shouldCheckForUpdate(root string) (bool, string, error) {
-	file, err := gitPath(root, "ega/update-check.json")
-	if err != nil {
-		return false, "", err
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return true, file, nil
-	}
-	var cache updateCheckCache
-	if err := json.Unmarshal(data, &cache); err != nil || cache.CheckedAt <= 0 {
-		return true, file, nil
-	}
-	interval := updateCheckInterval
-	if cache.Failed {
-		interval = updateCheckFailureInterval
-	}
-	if time.Since(time.UnixMilli(cache.CheckedAt)) < interval {
-		return false, file, nil
-	}
-	return true, file, nil
-}
-
-// writeUpdateCheckCache 记录本次检查时刻，成功与失败都要写。
-func writeUpdateCheckCache(file string, cache updateCheckCache) {
-	data, err := json.MarshalIndent(cache, "", "  ")
-	if err != nil {
-		return
-	}
-	if os.MkdirAll(filepath.Dir(file), 0o755) != nil {
-		return
-	}
-	_ = os.WriteFile(file, append(data, '\n'), 0o644)
-}
-
-// CheckForUpdate 在命令执行完之后顺带提示 EGA-Forge 新版本；任何失败都不影响正常命令。
-func CheckForUpdate(root string) {
-	manifest, err := config.LoadManifest(root)
-	if err != nil || manifest.Project.Type == config.ProjectTypeForge {
-		return
-	}
-	needed, file, err := shouldCheckForUpdate(root)
-	if err != nil || !needed {
-		return
-	}
-	url := manifest.UpstreamURL()
-	latest, checkErr := latestStableTagWithin(root, url, updateCheckTimeout)
-	if checkErr != nil {
-		writeUpdateCheckCache(file, updateCheckCache{CheckedAt: time.Now().UnixMilli(), Failed: true})
-		return
-	}
-	writeUpdateCheckCache(file, updateCheckCache{CheckedAt: time.Now().UnixMilli(), Latest: latest})
-	current, currentOK := parseVersionTag(manifest.Forge.Version)
-	available, availableOK := parseVersionTag(latest)
-	if currentOK && availableOK && compareVersionTags(available, current) > 0 {
-		fmt.Fprintf(os.Stderr, "\nEGA-Forge 有新版本 %s（当前 %s）。运行 ega sync 同步受管文件。\n", latest, manifest.Forge.Version)
-	}
-}
-
 func stdinIsTTY() bool {
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -355,6 +253,9 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 	}
 	if len(tags) == 0 {
 		return fmt.Errorf("上游仓库 %s 没有可用的稳定版本标签。", url)
+	}
+	if strings.Contains(url, "://") || strings.Contains(url, "@") {
+		RecordForgeLatestVersion("", url, tags[len(tags)-1].name)
 	}
 
 	targetTag, err := resolveSyncTargetTag(tags, opts.RequestedVersion)
