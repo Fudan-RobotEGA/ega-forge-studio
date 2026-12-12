@@ -10,6 +10,7 @@ import (
 
 	"egaforge/studio/internal/cli/commands"
 	"egaforge/studio/internal/cli/utils"
+	"egaforge/studio/internal/update"
 )
 
 // Execute 运行 CLI，version 为构建版本，返回进程退出码。
@@ -22,7 +23,7 @@ func Execute(version string) int {
 		case "doctor", "version", "__check-update":
 			return
 		}
-		utils.CleanupOldExecutable()
+		update.CleanupOldExecutable()
 	}
 	executed, err := root.ExecuteC()
 	if err != nil {
@@ -45,7 +46,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "sync", "update", "migrate", "help", "completion", "doctor", "version", "__check-update":
+		case "studio", "sync", "update", "migrate", "help", "completion", "doctor", "version", "__check-update":
 			return
 		}
 	}
@@ -71,6 +72,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 	root.AddCommand(
 		commands.NewCompletionCommand(),
 		commands.NewVersionCommand(version),
+		commands.NewStudioCommand(settings),
 		commands.NewUpdateCommand(version),
 		commands.NewSyncCommand(settings),
 		commands.NewMigrateCommand(settings),

@@ -234,8 +234,26 @@ body {
   font-weight: 600;
 }
 
-.nav-foot {
+.nav-diagnostics {
   margin-top: auto;
+  position: relative;
+}
+
+.nav-diagnostics:where([data-badge]:not([data-badge=""]))::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--chart-1);
+}
+
+.nav-diagnostics[data-badge="error"]::after { background: var(--error); }
+.nav-diagnostics[data-badge="warning"]::after { background: var(--warn); }
+
+.nav-foot {
   display: grid;
   place-items: center;
   gap: 4px;
@@ -298,6 +316,9 @@ body {
 }
 
 .project-summary {
+  background: transparent;
+  padding: 0 4px;
+  border: 1px solid transparent;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

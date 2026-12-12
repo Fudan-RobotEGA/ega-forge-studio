@@ -1,4 +1,4 @@
-// Package doctor 对 Forge 工程做只读、本地检查，不依赖 CLI、外部工具或硬件。
+// Package doctor 提供只读的本地诊断。工程检查与可选的工具链、Git 探测分开执行。
 package doctor
 
 import (
@@ -43,6 +43,8 @@ type Report struct {
 	Checks          []Check  `json:"checks"`
 
 	// 保留本次检查已有的明细供文本报告展开，避免重复读取工程或改变 JSON 协议。
+	MCU              string                  `json:"-"`
+	Upstream         string                  `json:"-"`
 	InspectedTargets []config.TargetManifest `json:"-"`
 	Sync             config.SyncManifest     `json:"-"`
 	MatchedFiles     map[string][]string     `json:"-"`
@@ -133,7 +135,10 @@ func Inspect(o Options) *Report {
 		}
 		return r
 	}
-	m, err := config.LoadManifest(root)
+	var m *config.Manifest
+	if err = config.CheckProjectPath(root, config.ManifestFileName); err == nil {
+		m, err = config.LoadManifest(root)
+	}
 	if err != nil {
 		id := "manifest.invalid"
 		if _, statErr := os.Stat(config.ManifestPath(root)); os.IsNotExist(statErr) {
@@ -141,11 +146,13 @@ func Inspect(o Options) *Report {
 		}
 		r.add("manifest", Error, id, "", config.ManifestFileName, err.Error(), "检查或从版本库恢复工程清单")
 	} else {
-		r.Sync = m.Sync
+		r.Sync, r.MCU, r.Upstream = m.Sync, m.Project.MCU, m.UpstreamURL()
 		r.Name, r.Type, r.Version = m.Project.Name, m.Project.Type, m.Forge.Version
 		r.ManifestVersion, r.MinCLI, r.Default, r.Targets = m.ManifestVersion, m.Forge.MinCLI, m.Targets.Default, m.TargetNames()
-		r.add("manifest", OK, "manifest.valid", "", config.ManifestFileName, fmt.Sprintf("清单版本 %d，默认目标 %s，声明目标：%s", r.ManifestVersion, r.Default, strings.Join(r.Targets, "、")), "")
-		if err := m.CheckMinCLIVersion(o.CLIVersion); err != nil {
+		r.add("manifest", OK, "manifest.valid", "", config.ManifestFileName, fmt.Sprintf("默认目标 %s，声明目标：%s", r.Default, strings.Join(r.Targets, "、")), "")
+		if o.CLIVersion == "" {
+			r.add("manifest", Skip, "manifest.cli_unknown", "", "forge.min_cli", "未获取到 CLI 版本，工程要求 >= "+r.MinCLI, "检查 PATH 中的 ega")
+		} else if err := m.CheckMinCLIVersion(o.CLIVersion); err != nil {
 			r.add("manifest", Error, "manifest.cli_too_old", "", "forge.min_cli", err.Error(), "ega update")
 		} else {
 			r.add("manifest", OK, "manifest.cli", "", "forge.min_cli", fmt.Sprintf("项目要求 %s，当前 CLI %s", r.MinCLI, o.CLIVersion), "")

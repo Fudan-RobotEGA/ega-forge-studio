@@ -1,4 +1,5 @@
-package utils
+// Package update 提供 CLI 与 Studio 共用的版本查询、缓存与发布包校验。
+package update
 
 // self_update.go 实现 ega update 的核心下载、校验与原子替换逻辑。
 //
@@ -46,6 +47,7 @@ var (
 	selfUpdateSmokeTest     = verifyStagedCLIVersion
 )
 
+var releaseTagPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 var strictSemverPattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$`)
 
 // SelfUpdateCLIAsset 返回指定平台与架构对应的 CLI 发布资产名。
@@ -100,7 +102,7 @@ func NormalizeReleaseTag(raw string) (string, error) {
 	if !strings.HasPrefix(trimmed, "v") {
 		trimmed = "v" + trimmed
 	}
-	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(trimmed) {
+	if !releaseTagPattern.MatchString(trimmed) {
 		return "", fmt.Errorf("无效的版本号 %q，应为 vX.Y.Z 形式（如 v0.4.3）", raw)
 	}
 	return trimmed, nil

@@ -113,6 +113,66 @@ async function call<T>(name: string, ...args: unknown[]): Promise<T> {
   return (await method(...args)) as T;
 }
 
+export interface DiagnosticCheck {
+  id: string;
+  group: string;
+  status: "OK" | "WARN" | "ERROR" | "SKIP";
+  target?: string;
+  path?: string;
+  message: string;
+  hint?: string;
+}
+
+export interface DiagnosticReport {
+  root: string;
+  name: string;
+  type: ProjectInfo["type"];
+  mcu: string;
+  defaultTarget: string;
+  targets: string[] | null;
+  minCli: string;
+  forgeVersion: string;
+  upstream: string;
+  managed: string[] | null;
+  exclude: string[] | null;
+  git: { branch: string; changed: number; managed: string[] | null } | null;
+  platform: string;
+  cliPath: string;
+  cliVersion: string;
+  studioPath: string;
+  studioVersion: string;
+  checks: DiagnosticCheck[];
+  hints: { scope: string; commands: string[] }[] | null;
+  checkedAt: number;
+}
+
+export interface ReleaseEntry {
+  checkedAt: number;
+  latest?: string;
+  successAt?: number;
+  failed?: boolean;
+}
+
+export interface VersionReport {
+  root: string;
+  upstream: string;
+  tools: ReleaseEntry;
+  forge: ReleaseEntry;
+  disabled: boolean;
+}
+
+export const diagnosticApi = {
+  inspect: (failed: boolean) => call<DiagnosticReport>("Diagnose", failed),
+  versions: (failed: boolean, force: boolean) => call<VersionReport>("CheckVersions", failed, force),
+  open: (failed: boolean, manifest: boolean) => call<void>("OpenDiagnosticPath", failed, manifest),
+  copy: async (text: string) => {
+    const { runtime } = window as unknown as { runtime?: { ClipboardSetText: (value: string) => Promise<boolean> } };
+    if (runtime?.ClipboardSetText) {
+      if (!await runtime.ClipboardSetText(text)) throw new Error("复制失败，请检查系统剪贴板");
+    } else await navigator.clipboard.writeText(text);
+  }
+};
+
 export const backend = {
   project: () => call<ProjectInfo>("Project"),
   ports: () => call<PortInfo[]>("Ports"),

@@ -39,6 +39,7 @@ function newFsmDraft() {
 export const configDraft = reactive(newConfigDraft());
 export const fsmDraft = reactive(newFsmDraft());
 export const editorVersion = ref(0);
+export const savedVersion = ref(0);
 export const changedSections = computed(() =>
   [...CONFIG_SECTIONS, "fsm"].filter(key => !deepEqual(configDraft.draft[key], configDraft.baseline[key]))
 );
@@ -90,5 +91,6 @@ export async function saveWithConfirmation<T extends SaveResult>(
     if (!await askConfirm("确认生成文件", warnings || "继续生成可能覆盖已有产物。", confirmLabel)) return null;
     result = await save(result.confirmation);
   }
+  if (result.status === "saved") savedVersion.value++;
   return result;
 }

@@ -90,7 +90,13 @@ func (r *Report) checkRobotSafetyInterface(targetName string) {
 }
 
 func (r *Report) generated(cfg *config.Config, dir, hint string) {
-	if _, err := os.Stat(config.GeneratedDir(cfg)); os.IsNotExist(err) {
+	// Bench 按需生成；目录不存在或为空时跳过，已有产物仍逐项检查。
+	entries, err := os.ReadDir(config.GeneratedDir(cfg))
+	if cfg.IsBench() && (os.IsNotExist(err) || err == nil && len(entries) == 0) {
+		r.add("code", Skip, "generated.skipped", cfg.Target, dir, "Bench 按需生成，暂无生成文件", "")
+		return
+	}
+	if os.IsNotExist(err) {
 		r.add("code", Warn, "generated.missing", cfg.Target, dir, "尚未生成此目标的文件", hint)
 		return
 	}

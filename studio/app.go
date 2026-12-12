@@ -31,6 +31,8 @@ type App struct {
 	// opMu 保护工程、编辑写入和调试源的切换。会话回调与演示循环不能持有该锁。
 	opMu       sync.Mutex
 	root       string
+	failedRoot string     // 最近一次打开失败的目录，仅用于只读诊断
+	versionMu  sync.Mutex // 版本查询可跨工程复用缓存，独立于 opMu
 	manifest   *config.Manifest
 	editTarget string
 	editConfig *config.Config

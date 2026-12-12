@@ -8,6 +8,7 @@ import {
   busy,
   canEditFsm,
   editTarget,
+  failedOpen,
   openProject,
   projectError,
   reloadProject,
@@ -24,6 +25,8 @@ import {
   type Page,
   type ThemeName
 } from "./studio";
+import { diagnosticBadge, inspectingFailed, selectDiagnosticRoot, useDiagnostics } from "./diagnostics";
+import DiagnosticsPage from "./components/DiagnosticsPage.vue";
 import LogPage from "./components/LogPage.vue";
 import ChartPage from "./components/ChartPage.vue";
 import VarsPage from "./components/VarsPage.vue";
@@ -37,8 +40,11 @@ const pages: { id: Page; label: string }[] = [
   { id: "vars", label: "变量" },
   { id: "connection", label: "连接" },
   { id: "config", label: "配置" },
-  { id: "fsm", label: "状态机" }
+  { id: "fsm", label: "状态机" },
+  { id: "diagnostics", label: "诊断" }
 ];
+
+useDiagnostics();
 
 const THEME_SWATCH: Record<ThemeName, string> = {
   catppuccin: "#cba6f7",
@@ -60,6 +66,7 @@ let stopStudio: (() => void) | undefined;
 let stopCloseListener: (() => void) | undefined;
 
 function pageDisabled(page: Page): boolean {
+  if (page === "diagnostics") return false;
   if (page === "fsm") return !canEditFsm.value;
   if (page === "config" || page === "connection") return !project.value.targets.length;
   return !project.value.debugTarget;
@@ -73,6 +80,12 @@ function selectPage(page: Page): void {
   if (busy.value || pageDisabled(page)) return;
   activePage.value = page;
   if (page === "chart") void chartPage.value?.refresh();
+}
+
+function showDiagnostics(failed: boolean): void {
+  if (busy.value) return;
+  if (failed !== inspectingFailed.value) selectDiagnosticRoot(failed);
+  selectPage("diagnostics");
 }
 
 function toggleMore(event: MouseEvent): void {
@@ -114,7 +127,7 @@ function showHelp(): void {
       "双击 / F = 回到最新",
       "空格 = 暂停采样",
       "回车（变量输入框）= 发送写入",
-      "Ctrl + 1..6 = 切换页面",
+      "Ctrl + 1..7 = 切换页面",
       "Ctrl + S（配置页）= 保存配置",
       "? 或 F1 = 打开这张表",
       "Esc = 关闭弹窗"
@@ -129,7 +142,7 @@ function showAbout(): void {
     body: [
       `EGA-Studio ${project.value.studioVersion || "—"} · build ${buildStamp}`,
       `EGA-Forge ${project.value.forgeVersion || "—"} · min_cli ${project.value.minCli || "—"}`,
-      `清单版本 ${project.value.manifestVersion || "—"} · 默认目标 ${project.value.defaultTarget || "—"}`,
+      `默认目标 ${project.value.defaultTarget || "—"}`,
       `调试目标 ${project.value.debugTarget || "未选择"} · schema ${project.value.schemaVersion || "—"}`,
       "",
       "Go + Wails 桌面上位机",
@@ -166,7 +179,7 @@ function onKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (event.ctrlKey && !event.shiftKey && !event.altKey && /^[1-6]$/.test(event.key)) {
+  if (event.ctrlKey && !event.shiftKey && !event.altKey && /^[1-7]$/.test(event.key)) {
     const page = pages[Number(event.key) - 1];
     if (page) {
       event.preventDefault();
@@ -199,7 +212,8 @@ onBeforeUnmount(() => {
         :key="page.id"
         class="nav-item"
         :disabled="pageDisabled(page.id)"
-        :class="{ active: activePage === page.id }"
+        :class="{ active: activePage === page.id, 'nav-diagnostics': page.id === 'diagnostics' }"
+        :data-badge="page.id === 'diagnostics' ? diagnosticBadge : undefined"
         @click="selectPage(page.id)"
       >{{ page.label }}{{ (page.id === "config" && configDirty) || (page.id === "fsm" && fsmDirty) ? "*" : "" }}</button>
       <div class="nav-foot">
@@ -208,14 +222,17 @@ onBeforeUnmount(() => {
     </nav>
 
     <main class="content" :inert="busy" :aria-busy="busy">
-      <section v-if="!project.targets.length" class="project-empty">
+      <DiagnosticsPage v-if="activePage === 'diagnostics'" @navigate="selectPage" />
+      <section v-else-if="!project.targets.length" class="project-empty">
         <h1>{{ busy ? "正在载入工程…" : "打开 EGA-Forge 工程" }}</h1>
         <p>{{ projectError || "请选择包含 egaproject.toml 的工程根目录。" }}</p>
         <button class="primary" :disabled="busy" @click="openProject">打开工程</button>
+        <button class="ghost" @click="showDiagnostics(!!failedOpen)">查看诊断</button>
       </section>
       <template v-else>
         <div v-if="projectError" class="config-banner error project-error">
           <span>{{ projectError }}</span>
+          <button class="ghost" @click="showDiagnostics(!!failedOpen)">查看诊断</button>
           <button class="ghost" @click="openProject">打开工程</button>
           <button class="ghost" @click="projectError = ''">关闭</button>
         </div>
@@ -234,7 +251,7 @@ onBeforeUnmount(() => {
       <span v-else>未连接</span>
       <span v-if="demoMode" class="badge demo">演示</span>
       <span class="spacer"></span>
-      <span v-if="project.name" class="muted project-summary" :title="project.root">{{ project.name }} · 编辑 {{ editTarget?.name || "未选择" }} · 调试 {{ project.debugTarget || "未选择" }} · Forge {{ project.forgeVersion }}</span>
+      <button v-if="project.name" class="muted project-summary" :title="project.root" @click="showDiagnostics(false)">{{ project.name }} · 编辑 {{ editTarget?.name || "未选择" }} · 调试 {{ project.debugTarget || "未选择" }} · Forge {{ project.forgeVersion }}</button>
     </footer>
 
     <div v-if="moreOpen" class="menu-popup" :style="menuStyle" @click.stop>

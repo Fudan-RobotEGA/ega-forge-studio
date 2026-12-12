@@ -26,7 +26,9 @@ import (
 
 	"egaforge/studio/internal/cli/utils"
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/doctor"
 	"egaforge/studio/internal/syncrules"
+	"egaforge/studio/internal/update"
 )
 
 const (
@@ -52,7 +54,7 @@ func NewSyncCommand(settings *utils.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := utils.RequireTools(utils.ToolCategorySync); err != nil {
+			if err := doctor.RequireTools(doctor.ToolCategorySync); err != nil {
 				return err
 			}
 			requested := ""
@@ -155,40 +157,17 @@ func compareVersionTags(left, right versionTag) int {
 
 // listStableTagsWithin 通过 ls-remote 取上游全部稳定标签（按版本升序排列）。
 func listStableTagsWithin(root, url string, timeout time.Duration) ([]versionTag, error) {
-	result, err := gitCapture(root, timeout, nonInteractiveGitEnv(), "ls-remote", "--tags", "--refs", url)
+	names, err := update.StableTags(root, url, timeout)
 	if err != nil {
 		return nil, err
 	}
-	if result.code != 0 {
-		message := strings.TrimSpace(result.stderr)
-		if message == "" {
-			message = "无法读取上游仓库的版本标签"
+	tags := make([]versionTag, 0, len(names))
+	for _, name := range names {
+		if tag, ok := parseVersionTag(name); ok {
+			tags = append(tags, tag)
 		}
-		return nil, errors.New(message)
 	}
-	tags := make([]versionTag, 0, 8)
-	for _, line := range strings.Split(strings.ReplaceAll(result.stdout, "\r\n", "\n"), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) < 2 {
-			continue
-		}
-		tag, ok := parseVersionTag(strings.TrimPrefix(fields[1], "refs/tags/"))
-		if !ok {
-			continue
-		}
-		tags = append(tags, tag)
-	}
-	sort.Slice(tags, func(left, right int) bool { return compareVersionTags(tags[left], tags[right]) < 0 })
 	return tags, nil
-}
-
-// latestStableTagWithin 通过 ls-remote 取上游最高稳定标签；没有稳定标签时返回空串。
-func latestStableTagWithin(root, url string, timeout time.Duration) (string, error) {
-	tags, err := listStableTagsWithin(root, url, timeout)
-	if err != nil || len(tags) == 0 {
-		return "", err
-	}
-	return tags[len(tags)-1].name, nil
 }
 
 func stdinIsTTY() bool {
@@ -257,7 +236,7 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 		return fmt.Errorf("上游仓库 %s 没有可用的稳定版本标签。", url)
 	}
 	if strings.Contains(url, "://") || strings.Contains(url, "@") {
-		RecordForgeLatestVersion("", url, tags[len(tags)-1].name)
+		update.Record("", url, tags[len(tags)-1].name)
 	}
 
 	targetTag, err := resolveSyncTargetTag(tags, opts.RequestedVersion)

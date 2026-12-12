@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/update"
 )
 
 func writeTestProjectManifest(t *testing.T, projectType, forgeVersion, upstream string) string {
@@ -42,13 +43,13 @@ func TestNotifyFromCacheWithoutNetwork(t *testing.T) {
 	upstream := "https://github.com/Fudan-RobotEGA/EGA-Forge"
 	project := writeTestProjectManifest(t, config.ProjectTypeRobot, "0.5.0", upstream)
 
-	cacheFile, err := updateCheckCacheFile(home)
+	cacheFile, err := update.CacheFile(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeUpdateCheckState(cacheFile, updateCheckState{
-		CLI: updateCheckEntry{CheckedAt: now.Add(-1 * time.Hour).UnixMilli(), Latest: "v0.6.2"},
-		Forge: map[string]updateCheckEntry{
+	update.Write(cacheFile, update.State{
+		CLI: update.Entry{CheckedAt: now.Add(-1 * time.Hour).UnixMilli(), Latest: "v0.6.2"},
+		Forge: map[string]update.Entry{
 			upstream: {CheckedAt: now.Add(-1 * time.Hour).UnixMilli(), Latest: "v0.6.0"},
 		},
 	})
@@ -84,10 +85,10 @@ func TestNotifySkipsDevCLIAndForgeTemplateRepo(t *testing.T) {
 	upstream := "https://github.com/Fudan-RobotEGA/EGA-Forge"
 	forgeRepo := writeTestProjectManifest(t, config.ProjectTypeForge, "0.5.0", upstream)
 
-	cacheFile, _ := updateCheckCacheFile(home)
-	writeUpdateCheckState(cacheFile, updateCheckState{
-		CLI: updateCheckEntry{CheckedAt: now.Add(-48 * time.Hour).UnixMilli(), Latest: "v9.9.9"},
-		Forge: map[string]updateCheckEntry{
+	cacheFile, _ := update.CacheFile(home)
+	update.Write(cacheFile, update.State{
+		CLI: update.Entry{CheckedAt: now.Add(-48 * time.Hour).UnixMilli(), Latest: "v9.9.9"},
+		Forge: map[string]update.Entry{
 			upstream: {CheckedAt: now.Add(-48 * time.Hour).UnixMilli(), Latest: "v9.9.9"},
 		},
 	})
@@ -163,7 +164,7 @@ func TestBackgroundCheckFailureBackoffAndRecordRefresh(t *testing.T) {
 	project := writeTestProjectManifest(t, config.ProjectTypeRobot, "0.5.0", upstream)
 
 	// 模拟赛场断网：后台检查失败写入 6 小时冷却。
-	runBackgroundUpdateCheck(backgroundCheckRequest{
+	update.Check(update.Request{
 		HomeDir:       home,
 		CheckCLI:      true,
 		ForgeUpstream: upstream,
@@ -190,8 +191,8 @@ func TestBackgroundCheckFailureBackoffAndRecordRefresh(t *testing.T) {
 	}
 
 	// 顺手刷新缓存（模拟 ega update 与 ega sync 成功执行）。
-	RecordCLILatestVersion(home, "v0.6.1")
-	RecordForgeLatestVersion(home, upstream, "v0.5.0")
+	update.Record(home, "", "v0.6.1")
+	update.Record(home, upstream, "v0.5.0")
 
 	var stderr bytes.Buffer
 	NotifyAndRefreshUpdates(UpdateCheckOptions{

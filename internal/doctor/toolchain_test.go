@@ -1,4 +1,4 @@
-package utils
+package doctor
 
 import (
 	"errors"

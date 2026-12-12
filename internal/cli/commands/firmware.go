@@ -9,6 +9,7 @@ import (
 
 	"egaforge/studio/internal/cli/utils"
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/doctor"
 )
 
 var firmwareDescriptions = map[string]string{
@@ -91,14 +92,14 @@ func newFirmwareActionCommand(settings *utils.Options, action string) *cobra.Com
 				}
 			}
 
-			requiredCategories := make([]utils.ToolCategory, 0, 2)
+			requiredCategories := make([]doctor.ToolCategory, 0, 2)
 			if action != "flash" {
-				requiredCategories = append(requiredCategories, utils.ToolCategoryBuild)
+				requiredCategories = append(requiredCategories, doctor.ToolCategoryBuild)
 			}
 			if action != "build" {
-				requiredCategories = append(requiredCategories, utils.ToolCategoryFlash)
+				requiredCategories = append(requiredCategories, doctor.ToolCategoryFlash)
 			}
-			if err := utils.RequireTools(requiredCategories...); err != nil {
+			if err := doctor.RequireTools(requiredCategories...); err != nil {
 				return err
 			}
 

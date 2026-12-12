@@ -13,6 +13,7 @@ import (
 
 	"egaforge/studio/internal/cli/utils"
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/update"
 )
 
 func initSyncTestGitEnv(t *testing.T) {
@@ -262,11 +263,11 @@ func TestCheckForUpdateUsesManifestVersionAndCaches(t *testing.T) {
 	upstream := manifest.UpstreamURL()
 
 	// 首次后台刷新：从真实本地 git fixture 探测最新 tag 并写入统一缓存。
-	runBackgroundUpdateCheck(backgroundCheckRequest{
+	update.Check(update.Request{
 		HomeDir:       home,
 		ForgeUpstream: upstream,
 		ForgeRoot:     project,
-		ResolveForge:  latestStableTagWithin,
+		ResolveForge:  update.LatestStableTag,
 	})
 
 	var stderr bytes.Buffer
@@ -289,11 +290,11 @@ func TestCheckForUpdateUsesManifestVersionAndCaches(t *testing.T) {
 		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", msg)
 	}
 
-	cacheFile, err := updateCheckCacheFile(home)
+	cacheFile, err := update.CacheFile(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := readUpdateCheckState(cacheFile)
+	state := update.Read(cacheFile)
 	entry := state.Forge[upstream]
 	if entry.Latest != "v0.2.0" || entry.CheckedAt <= 0 || entry.Failed {
 		t.Fatalf("缓存内容不对: %+v", entry)
@@ -312,7 +313,7 @@ func TestLatestStableTagHonorsTimeout(t *testing.T) {
 	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	start := time.Now()
-	_, err := latestStableTagWithin(os.TempDir(), "https://example.invalid/repo.git", 400*time.Millisecond)
+	_, err := update.LatestStableTag(os.TempDir(), "https://example.invalid/repo.git", 400*time.Millisecond)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("超时的 git 调用应当返回错误")

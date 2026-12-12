@@ -16,6 +16,7 @@ import (
 	"egaforge/studio/internal/config"
 	"egaforge/studio/internal/doctor"
 	"egaforge/studio/internal/migrate"
+	"egaforge/studio/internal/update"
 )
 
 // NewMigrateCommand 创建旧版 EGA-Forge 工程（0.3.x / 0.4.x）迁移命令。
@@ -74,7 +75,7 @@ func runMigrate(out io.Writer, settings *utils.Options, opts migrateCommandOptio
 	if err != nil {
 		return err
 	}
-	if err := utils.RequireTools(utils.ToolCategorySync); err != nil {
+	if err := doctor.RequireTools(doctor.ToolCategorySync); err != nil {
 		return err
 	}
 
@@ -160,7 +161,7 @@ func runMigrate(out io.Writer, settings *utils.Options, opts migrateCommandOptio
 	}
 
 	if strings.Contains(url, "://") || strings.Contains(url, "@") {
-		RecordForgeLatestVersion("", url, tags[len(tags)-1].name)
+		update.Record("", url, tags[len(tags)-1].name)
 	}
 
 	_, _ = fmt.Fprintln(out)
@@ -338,7 +339,7 @@ func createMigrateBackupTag(root string, out io.Writer) string {
 }
 
 func buildMigratedDefaultTarget(root, targetName, cliVersion string) error {
-	if err := utils.RequireTools(utils.ToolCategoryBuild); err != nil {
+	if err := doctor.RequireTools(doctor.ToolCategoryBuild); err != nil {
 		return err
 	}
 	manifest, err := config.LoadManifest(root)

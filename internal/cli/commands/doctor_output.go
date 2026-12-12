@@ -88,12 +88,12 @@ func (p doctorPrinter) environment(report doctorJSONReport) {
 		if result == "" {
 			result = "版本未知"
 		}
-		if tool.State != utils.ToolStateOK {
+		if tool.State != doctor.ToolStateOK {
 			status = doctor.Warn
 			if tool.Required {
 				status = doctor.Error
 			}
-			if tool.State == utils.ToolStateOutdated {
+			if tool.State == doctor.ToolStateOutdated {
 				result += "（需 >= " + tool.MinVersion + "）"
 			} else if tool.Required {
 				result = "未安装"
@@ -169,7 +169,6 @@ func (p doctorPrinter) check(r *doctor.Report, c doctor.Check) {
 	switch c.ID {
 	case "manifest.valid":
 		p.row(c.Status, c.Path, "清单有效")
-		p.row(c.Status, "manifest_version", fmt.Sprint(r.ManifestVersion))
 		p.row(c.Status, "默认目标", r.Default)
 		return
 	case "manifest.cli", "manifest.cli_too_old":

@@ -180,21 +180,47 @@ func TestGeneratedAndScaffoldReadOnly(t *testing.T) {
 		expect(t, r, "generated."+kind, "hero", Warn)
 	}
 	expect(t, r, "fsm.skipped", "rig", Skip)
-	count := 0
-	for _, c := range r.Checks {
-		if c.ID == "generated.missing" && c.Target == "rig" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("首次生成应聚合提示，实际 %d", count)
-	}
+	expect(t, r, "generated.skipped", "rig", Skip)
+	expect(t, r, "generated.missing", "rig", "")
 	for file, want := range map[string]string{"can_config.hpp": "changed", "stale.hpp": "stale"} {
 		data, err := os.ReadFile(filepath.Join(cfg.GeneratedDir, file))
 		if err != nil || string(data) != want {
 			t.Fatalf("诊断修改了 %s", file)
 		}
 	}
+}
+
+func TestBenchGenerationIsOptionalUntilFilesExist(t *testing.T) {
+	root := project(t)
+	cfg, err := config.Load(root, "rig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Root: root, Target: "rig", CLIVersion: "0.6.3"}
+	for _, emptyDir := range []bool{false, true} {
+		if emptyDir {
+			if err := os.MkdirAll(cfg.GeneratedDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := Inspect(opts)
+		expect(t, r, "generated.skipped", "rig", Skip)
+		for _, c := range r.Checks {
+			if c.Target == "rig" && (c.Status == Warn || c.Status == Error) {
+				t.Fatalf("未生成的 Bench 应按需跳过：%+v", c)
+			}
+		}
+	}
+	if _, err := config.Generate(cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, Inspect(opts), "generated.valid", "rig", OK)
+	if err := os.Remove(filepath.Join(cfg.GeneratedDir, "device_instances_generated.hpp")); err != nil {
+		t.Fatal(err)
+	}
+	r := Inspect(opts)
+	expect(t, r, "generated.missing", "rig", Warn)
+	expect(t, r, "generated.skipped", "rig", "")
 }
 
 func TestOutputSafetyAndIncludes(t *testing.T) {

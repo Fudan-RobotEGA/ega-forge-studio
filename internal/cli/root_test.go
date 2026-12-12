@@ -14,7 +14,7 @@ const testVersion = "0.1.2-dev"
 func TestRootCommandRegistration(t *testing.T) {
 	root := newRootCommand(&utils.Options{}, testVersion)
 	for _, path := range [][]string{
-		{"version"}, {"update"}, {"sync"}, {"config"}, {"config", "generate"}, {"device"},
+		{"version"}, {"studio"}, {"update"}, {"sync"}, {"config"}, {"config", "generate"}, {"device"},
 		{"debug"}, {"var"}, {"bench"}, {"firmware"}, {"doctor"},
 		{"device", "ports"}, {"debug", "monitor"}, {"debug", "send"}, {"debug", "record"},
 		{"bench", "run"}, {"bench", "report"}, {"firmware", "deploy"},

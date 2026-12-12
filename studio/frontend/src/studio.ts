@@ -19,7 +19,7 @@ declare const __BUILD_STAMP__: string;
 
 export const buildStamp = __BUILD_STAMP__;
 
-export type Page = "log" | "chart" | "vars" | "connection" | "config" | "fsm";
+export type Page = "log" | "chart" | "vars" | "connection" | "config" | "fsm" | "diagnostics";
 
 export interface LogEntry {
   key: number;
@@ -128,6 +128,10 @@ export const competitionTargets = computed(() => project.value.targets.filter(ta
 export const canEditFsm = computed(() => editTarget.value?.variant === "competition");
 export const busy = ref(false);
 export const projectError = ref("");
+// 仅在打开/重载工程时递增；切换编辑目标不触发全量诊断重扫。
+export const projectVersion = ref(0);
+// 打开失败时保留原会话；只有诊断页可以切到本次失败的候选目录。
+export const failedOpen = ref(0);
 export const debugInfo = ref<DebugInfo | null>(null);
 export const ports = ref<{ path: string }[]>([]);
 export const status = ref<Status>({ ...EMPTY_STATUS });
@@ -668,10 +672,13 @@ async function switchProject(action: string, read: () => Promise<ProjectInfo | n
       info = await read();
     } catch (error) {
       projectError.value = String(error);
+      if (read === backend.openProject) failedOpen.value++;
       return;
     }
     if (!info) return;
+    failedOpen.value = 0;
     resetEditors();
+    if (refreshDebug) projectVersion.value++;
     await applyProject(info, refreshDebug);
   });
 }
@@ -684,12 +691,17 @@ export function reloadProject(): Promise<void> {
   return switchProject("重新加载工程", backend.reload, true);
 }
 
+export async function chooseEditTarget(name: string): Promise<boolean> {
+  if (name !== project.value.editTarget) await switchProject("切换编辑目标", () => backend.setEditTarget(name), false);
+  return name === project.value.editTarget;
+}
+
 export function switchEditTarget(event: Event): void {
   const select = event.target as HTMLSelectElement;
   const name = select.value;
   select.value = project.value.editTarget;
   if (name === select.value) return;
-  void switchProject("切换编辑目标", () => backend.setEditTarget(name), false);
+  void chooseEditTarget(name);
 }
 
 export function switchDebugTarget(event: Event): void {

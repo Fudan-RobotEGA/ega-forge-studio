@@ -1,4 +1,4 @@
-package utils
+package doctor
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"egaforge/studio/internal/probe"
 )
 
 // ToolCategory 表示外部工具所属的使用场景。
@@ -99,7 +101,7 @@ func defaultToolchainProbe() toolchainProbe {
 func probeToolVersionOutput(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, path, "--version")
+	command := probe.Command(ctx, path, "--version")
 	output, err := command.CombinedOutput()
 	text := strings.TrimSpace(string(output))
 	if text == "" && err != nil {

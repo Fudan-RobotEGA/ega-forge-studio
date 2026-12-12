@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/migrate"
 )
 
 // TargetInfo 中的路径均相对于工程根目录，前端只需传回目标名。
@@ -63,6 +64,9 @@ func locateProject(root string) (string, error) {
 		if root, err := config.FindProjectRoot(wd); err == nil {
 			return root, nil
 		}
+		if root, ok := migrate.FindLegacyRoot(wd); ok {
+			return root, errors.New("检测到旧版 EGA-Forge 工程，请查看诊断中的迁移指引")
+		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		if root, err := config.FindProjectRoot(filepath.Dir(exe)); err == nil {
@@ -84,7 +88,7 @@ func studioManifest(root string) (*config.Manifest, error) {
 		return nil, err
 	}
 	if err := m.CheckMinCLIVersion(Version); err != nil {
-		return nil, fmt.Errorf("请升级 EGA-Studio，当前内置工具版本不满足工程要求：%w", err)
+		return nil, fmt.Errorf("请升级 EGA-Studio，当前版本不满足工程要求：%w", err)
 	}
 	return m, nil
 }
@@ -212,7 +216,11 @@ func (a *App) OpenProject() (*ProjectInfo, error) {
 func (a *App) openProject(root string) (ProjectInfo, error) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
-	return a.loadProjectLocked(root, false)
+	info, err := a.loadProjectLocked(root, false)
+	if err != nil {
+		a.failedRoot = root
+	}
+	return info, err
 }
 
 func (a *App) Reload() (ProjectInfo, error) {
@@ -275,6 +283,7 @@ func (a *App) loadProjectLocked(root string, reload bool) (ProjectInfo, error) {
 	keepSession := reload && a.config != nil && debug != nil &&
 		sameMapping(a.manifest.Targets.Items[a.config.Target], m.Targets.Items[debug.Target])
 	a.root, a.manifest, a.loadError = root, m, loadError
+	a.failedRoot = ""
 	a.editTarget, a.editConfig = edit, editCfg
 	a.editEpoch++
 	a.installDebugLocked(debug, keepSession)

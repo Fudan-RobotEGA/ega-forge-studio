@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"egaforge/studio/internal/cli/utils"
+	"egaforge/studio/internal/update"
 )
 
 func TestSelfUpdateComponentSelection(t *testing.T) {
@@ -56,7 +56,7 @@ func TestSelfUpdateComponentSelection(t *testing.T) {
 			}
 			var installed []string
 			fetchCount := 0
-			deps := testSelfUpdateDependencies(home, func(opts utils.SelfUpdateAssetOptions) error {
+			deps := testSelfUpdateDependencies(home, func(opts update.SelfUpdateAssetOptions) error {
 				component := "cli"
 				if strings.Contains(opts.AssetName, "studio") {
 					component = "studio"
@@ -118,7 +118,7 @@ func TestSelfUpdateRetryAfterStudioFailure(t *testing.T) {
 	writeUpdateTestFile(t, versionPath, "v0.4.2\n")
 	failStudio := true
 	var installed []string
-	deps := testSelfUpdateDependencies(home, func(opts utils.SelfUpdateAssetOptions) error {
+	deps := testSelfUpdateDependencies(home, func(opts update.SelfUpdateAssetOptions) error {
 		installed = append(installed, opts.AssetName)
 		if strings.Contains(opts.AssetName, "studio") && failStudio {
 			return errors.New("模拟文件被占用")
@@ -150,7 +150,7 @@ func TestSelfUpdateRetryAfterStudioFailure(t *testing.T) {
 	}
 }
 
-func testSelfUpdateDependencies(home string, install func(utils.SelfUpdateAssetOptions) error) selfUpdateDependencies {
+func testSelfUpdateDependencies(home string, install func(update.SelfUpdateAssetOptions) error) selfUpdateDependencies {
 	return selfUpdateDependencies{
 		goos: "windows", goarch: "amd64",
 		resolveTag: func(string) (string, error) { return "v0.4.3", nil },

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"egaforge/studio/internal/cli/utils"
 	"egaforge/studio/internal/config"
 	"egaforge/studio/internal/doctor"
 )
@@ -13,10 +12,10 @@ import (
 func TestDoctorHumanOutput(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	report := doctorJSONReport{
-		ToolchainReport: &utils.ToolchainReport{Tools: []utils.ToolCheck{
-			{Label: "CMake", Required: true, State: utils.ToolStateOK, Version: "4.0.0", Path: "/tools/cmake"},
-			{Label: "Ninja", Required: true, State: utils.ToolStateMissing},
-			{Label: "OpenOCD", State: utils.ToolStateMissing},
+		ToolchainReport: &doctor.ToolchainReport{Tools: []doctor.ToolCheck{
+			{Label: "CMake", Required: true, State: doctor.ToolStateOK, Version: "4.0.0", Path: "/tools/cmake"},
+			{Label: "Ninja", Required: true, State: doctor.ToolStateMissing},
+			{Label: "OpenOCD", State: doctor.ToolStateMissing},
 		}},
 		CLI: &doctor.Check{Status: doctor.OK, Message: "ega 0.6.0", Path: "/tools/ega"},
 		Project: &doctor.Report{
