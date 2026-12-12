@@ -2,6 +2,11 @@
 
 本文件记录 EGA-Forge Studio（`EGA-CLI` 与 `EGA-Studio`）的独立发布变更。
 
+## 0.6.5
+
+- 新增 `custom` 自定义设备类型配置校验与代码生成支持：支持按端口自动区分 CAN / UART 链路（CAN 端口成对校验 `tx_id` 与 `rx_id`，UART 端口禁止配置 CAN ID），支持自定义设备自身共用同一个 CAN ID 作为收发标识，开放 `safety.on_offline: stop` 离线策略；生成代码自动包含 `custom/<实例名>.hpp` 并映射为 `ega::app::custom::<PascalCase(实例名)>`，接入构造、安全停机/恢复与启动等待接线。
+- EGA-Studio 设备配置页面同步支持自定义设备：在设备目录中新增「自定义设备」（可选 CAN 或 UART 端口）与 `stop` 安全策略选项，并在选择 UART 端口时自动清理并隐藏发送/接收 ID 输入框。
+
 ## 0.6.4
 
 - EGA-Studio 全面适配 `egaproject.toml` 多目标与 `variant` 声明式架构：支持以 `--root`、`EGA_ROOT` 或向上查找定位工程（检测旧版工程并引导迁移），拆分「编辑目标」与「调试目标」，按 `competition` / `bench` 自适应启用配置、状态机与调试页；共享 `internal/config` 目标校验、生成目录安全检查与状态机接线逻辑，保存与生成前确认影响范围，切换编辑目标保留调试连接与数据。
