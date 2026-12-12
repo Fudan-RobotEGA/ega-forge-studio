@@ -43,6 +43,8 @@ const ports = computed(() => portsFor(info.value));
 
 const port = computed(() => asString(device.value.port));
 
+const usesCanIds = computed(() => info.value.type !== "custom" || CAN_PORTS.includes(port.value));
+
 const problems = computed(() => {
   const prefix = "devices." + props.name;
   return props.problems.filter((entry) => entry.Path === prefix || entry.Path.startsWith(prefix + "."));
@@ -373,14 +375,14 @@ const isBoolean = asBoolean;
           <option v-for="entry in info.models" :key="entry" :value="entry">{{ entry }}</option>
         </select>
       </div>
-      <div v-if="info.txId" class="config-field">
+      <div v-if="info.txId && usesCanIds" class="config-field">
         <label>发送 ID</label>
         <div class="with-hint">
           <input :value="idText('tx_id')" @change="onId('tx_id', $event)" />
           <span class="config-hint-inline">{{ idDecimal("tx_id") }}</span>
         </div>
       </div>
-      <div v-if="info.rxId" class="config-field">
+      <div v-if="info.rxId && usesCanIds" class="config-field">
         <label>接收 ID</label>
         <div class="with-hint">
           <input :value="idText('rx_id')" @change="onId('rx_id', $event)" />
