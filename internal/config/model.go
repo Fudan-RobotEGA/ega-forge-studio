@@ -68,7 +68,7 @@ var (
 var DeviceTypes = map[string]struct{}{
 	"dji_motor_group": {}, "dm_motor": {}, "fsi6x": {}, "dt7": {}, "vt13": {},
 	"board_comm_can": {}, "board_comm_uart": {}, "usb": {}, "referee": {},
-	"bmi088": {},
+	"bmi088": {}, "custom": {},
 }
 
 // DjiModels 与 DmModels 是允许的电机型号。
@@ -112,6 +112,7 @@ var WatchdogDefaultsMs = map[string]int64{
 	"board_comm_uart": 200,
 	"usb":             500,
 	"referee":         500,
+	"custom":          200,
 }
 
 // CanFilterCapacity 是每个 CAN 端口的接收过滤器容量。

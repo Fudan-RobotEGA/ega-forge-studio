@@ -14,6 +14,10 @@ var uartDeviceTypes = map[string]struct{}{
 	"fsi6x": {}, "dt7": {}, "vt13": {}, "board_comm_uart": {}, "referee": {},
 }
 
+// customDeviceFields 是自定义设备允许的配置字段。协议、字段与命令都在
+// app/custom/<实例名>.hpp 的用户代码里，配置只负责实例接线与安全策略。
+var customDeviceFields = []string{"type", "port", "tx_id", "rx_id", "safety"}
+
 func checkDeviceProtocol(errors *[]Error, name string, device *Map) {
 	protocol := object(mustGet(device, "protocol"))
 	label := "devices." + name + ".protocol"
@@ -204,6 +208,9 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 	if deviceType == "bmi088" {
 		allowed = []string{"type", "mount", "vqf"}
 	}
+	if deviceType == "custom" {
+		allowed = customDeviceFields
+	}
 	checkFields(errors, device, label, allowed...)
 
 	rawPort, hasPort := device.Get("port")
@@ -234,6 +241,10 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 		}
 	}
 
+	// 自定义设备的协议由用户自己实现，有些协议（例如 EC 系列电机）控制与反馈
+	// 共用一个标识符，所以只有它允许自己的 tx_id 与 rx_id 相同；跨设备仍然算冲突。
+	allowSharedID := deviceType == "custom"
+
 	register := func(id any, field string) {
 		if port == "" {
 			return
@@ -246,11 +257,15 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 			return
 		}
 		key := port + ":" + itod(value)
-		if previous, exists := usedIDs[key]; exists {
-			add(errors, label+"."+field, "与 "+previous+" 冲突")
-		} else {
+		previous, exists := usedIDs[key]
+		if !exists {
 			usedIDs[key] = label + "." + field
+			return
 		}
+		if allowSharedID && strings.HasPrefix(previous, label+".") {
+			return
+		}
+		add(errors, label+"."+field, "与 "+previous+" 冲突")
 	}
 
 	if device.Has("tx_id") {
@@ -260,6 +275,19 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 	if device.Has("rx_id") {
 		checkCanID(errors, mustGet(device, "rx_id"), label+".rx_id", false)
 		register(mustGet(device, "rx_id"), "rx_id")
+	}
+
+	// 自定义设备的链路由端口决定：CAN 必须成对给出收发 ID，UART 不带 CAN ID。
+	if deviceType == "custom" {
+		if _, isCanPort := CanPorts[port]; isCanPort {
+			if !device.Has("tx_id") || !device.Has("rx_id") {
+				add(errors, label, "CAN 自定义设备必须同时配置 tx_id 和 rx_id")
+			}
+		} else if _, isUartPort := UartPorts[port]; isUartPort {
+			if device.Has("tx_id") || device.Has("rx_id") {
+				add(errors, label, "UART 自定义设备不需要 tx_id 和 rx_id")
+			}
+		}
 	}
 	if device.Has("safety") {
 		safety := object(mustGet(device, "safety"))
@@ -275,8 +303,8 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 			switch onOffline {
 			case "ignore", "disable_all":
 			case "stop":
-				if deviceType != "dji_motor_group" && deviceType != "dm_motor" {
-					add(errors, label+".safety.on_offline", "只有电机设备支持 stop")
+				if deviceType != "dji_motor_group" && deviceType != "dm_motor" && deviceType != "custom" {
+					add(errors, label+".safety.on_offline", "只有电机设备和自定义设备支持 stop")
 				}
 			default:
 				add(errors, label+".safety.on_offline", "必须是 ignore、stop 或 disable_all")

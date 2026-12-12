@@ -111,7 +111,7 @@ export function parseId(text: string): number | null {
 export interface DeviceTypeInfo {
   type: string;
   label: string;
-  ports: "can" | "uart" | "none";
+  ports: "can" | "uart" | "any" | "none";
   models: string[];
   txId: boolean;
   rxId: boolean;
@@ -129,7 +129,8 @@ export const DEVICE_TYPES: DeviceTypeInfo[] = [
   { type: "board_comm_uart", label: "板间 UART", ports: "uart", models: [], txId: false, rxId: false, rxIds: false, protocol: true },
   { type: "usb", label: "USB 虚拟串口", ports: "none", models: [], txId: false, rxId: false, rxIds: false, protocol: true },
   { type: "referee", label: "裁判系统", ports: "uart", models: [], txId: false, rxId: false, rxIds: false, protocol: false },
-  { type: "bmi088", label: "IMU（BMI088）", ports: "none", models: [], txId: false, rxId: false, rxIds: false, protocol: false }
+  { type: "bmi088", label: "IMU（BMI088）", ports: "none", models: [], txId: false, rxId: false, rxIds: false, protocol: false },
+  { type: "custom", label: "自定义设备", ports: "any", models: [], txId: true, rxId: true, rxIds: false, protocol: false }
 ];
 
 export const CAN_PORTS = ["can1", "can2", "can3"];
@@ -142,6 +143,7 @@ export function deviceInfo(type: string): DeviceTypeInfo {
 export function portsFor(info: DeviceTypeInfo): string[] {
   if (info.ports === "can") return CAN_PORTS;
   if (info.ports === "uart") return UART_PORTS;
+  if (info.ports === "any") return [...CAN_PORTS, ...UART_PORTS];
   return [];
 }
 

@@ -5,6 +5,7 @@ import { showNotice } from "../studio";
 import {
   asMap,
   asString,
+  CAN_PORTS,
   defaultDevice,
   deviceInfo,
   hexLabel,
@@ -48,7 +49,8 @@ const NAME_BASE: Record<string, string> = {
   board_comm_uart: "peer_uart",
   usb: "usb",
   referee: "referee",
-  bmi088: "imu"
+  bmi088: "imu",
+  custom: "device"
 };
 
 /** MOUNT_LABELS 与固件里的 MountX/MountZ 一一对应。 */
@@ -96,6 +98,7 @@ const typeFields = computed<string[]>(() => {
   const list: string[] = [];
   if (info.ports === "can") list.push("端口 can1–can3");
   if (info.ports === "uart") list.push("端口 uart1/2/3/5/7/10");
+  if (info.ports === "any") list.push("端口 CAN 或 UART");
   if (info.models.length > 0) list.push("型号 " + info.models.length + " 种");
   if (info.txId) list.push("发送 ID");
   if (info.rxId) list.push("接收 ID");
@@ -170,6 +173,11 @@ function addDevice(): void {
   const device = defaultDevice(info.type);
   if (newPort.value) device.port = newPort.value;
   if (newModel.value) device.model = newModel.value;
+  // 自定义设备的链路由端口决定：UART 端口不带 CAN ID。
+  if (info.type === "custom" && !CAN_PORTS.includes(asString(device.port))) {
+    delete device.tx_id;
+    delete device.rx_id;
+  }
   props.devices[name] = device;
   newName.value = "";
   emit("select", name);

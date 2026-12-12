@@ -89,6 +89,7 @@ func TestFrontendCatalogMatchesGo(t *testing.T) {
 		{"usb", nil},
 		{"referee", nil},
 		{"bmi088", nil},
+		{"custom", nil},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.deviceType, func(t *testing.T) {
