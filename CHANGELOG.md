@@ -2,6 +2,13 @@
 
 本文件记录 EGA-Forge Studio（`EGA-CLI` 与 `EGA-Studio`）的独立发布变更。
 
+## 0.6.1
+
+- 全面升级 `ega doctor` 为离线只读工程诊断：支持同时或分别检查本机开发环境（含 PATH 中的 `ega` 可用性与版本一致性）与 Forge 工程（`egaproject.toml` 清单与 `min_cli` 版本门禁、工程目录与脚手架、全部构建目标与 `CMakePresets.json` 预设/工具链、YAML 配置与生成文件一致性、状态机接线、CubeMX `overrides` 漂移、战队文件同步规则）；新增 `--verbose`、`--env-only`、`--project-only`、`--all-targets`，完善 `--strict` 与 `--format json` 报告输出。
+- 抽取 `internal/cmake` 与 `internal/syncrules` 公共包，统一固件构建、文件同步与离线诊断的预设解析及路径规则校验。
+- 重构竞赛应用脚手架模板为内置嵌入文件，并为 `app/main.cpp` 提供兜底补齐。
+- 清理 `internal/` 中未使用的冗余代码，完善跨平台测试覆盖。
+
 ## 0.6.0
 
 - 新增 `egaproject.toml` 项目总清单解析与校验：以 `egaproject.toml` 作为项目根目录识别与单一事实来源，接入 `manifest_version` 与 `[forge].min_cli` SemVer 版本门禁（不再兼容无 `egaproject.toml` 的旧工程）。
