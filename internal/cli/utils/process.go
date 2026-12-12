@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/migrate"
 )
 
 // RunProcess 在指定目录执行外部命令，直接把输出接到当前终端。
@@ -65,10 +66,16 @@ func ProjectRoot(settings *Options) (string, error) {
 func ProjectManifest(settings *Options) (*config.Manifest, error) {
 	root, err := resolveProjectRootDir(settings)
 	if err != nil {
+		if legacyErr := legacyProjectHintError(settings); legacyErr != nil {
+			return nil, legacyErr
+		}
 		return nil, err
 	}
 	manifest, err := config.LoadManifest(root)
 	if err != nil {
+		if migrate.IsLegacyProject(root) {
+			return nil, formatLegacyProjectError(root)
+		}
 		return nil, err
 	}
 	cliVersion := ""
@@ -79,6 +86,31 @@ func ProjectManifest(settings *Options) (*config.Manifest, error) {
 		return nil, err
 	}
 	return manifest, nil
+}
+
+func legacyProjectHintError(settings *Options) error {
+	if settings != nil && strings.TrimSpace(settings.Root) != "" {
+		return nil
+	}
+	if strings.TrimSpace(os.Getenv("EGA_ROOT")) != "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	if legacyRoot, ok := migrate.FindLegacyRoot(cwd); ok {
+		return formatLegacyProjectError(legacyRoot)
+	}
+	return nil
+}
+
+func formatLegacyProjectError(root string) error {
+	version := migrate.ReadLegacyVersion(root)
+	if version != "" {
+		return fmt.Errorf("检测到旧版 EGA-Forge 工程（%s，缺少 %s）：%s\n请运行 ega migrate --dry-run 预览迁移方案，确认后执行 ega migrate 升级到新版结构。", version, config.ManifestFileName, root)
+	}
+	return fmt.Errorf("检测到旧版 EGA-Forge 工程（缺少 %s）：%s\n请运行 ega migrate --dry-run 预览迁移方案，确认后执行 ega migrate 升级到新版结构。", config.ManifestFileName, root)
 }
 
 func resolveProjectRootDir(settings *Options) (string, error) {

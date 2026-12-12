@@ -9,6 +9,7 @@ import (
 
 	"egaforge/studio/internal/cmake"
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/migrate"
 )
 
 type Status string
@@ -84,6 +85,9 @@ func discover(o Options) (string, error) {
 		if isDir(filepath.Join(dir, "_egadapter")) && isDir(filepath.Join(dir, "_cmake")) && isFile(filepath.Join(dir, "CMakeLists.txt")) {
 			return dir, nil
 		}
+		if migrate.IsLegacyProject(dir) {
+			return dir, nil
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil
@@ -115,6 +119,18 @@ func Inspect(o Options) *Report {
 			msg = err.Error()
 		}
 		r.add("manifest", Error, "project.not_found", "", root, msg, "使用 --root 指定工程根目录")
+		return r
+	}
+	if migrate.IsLegacyProject(root) {
+		ver := migrate.ReadLegacyVersion(root)
+		msg := "检测到旧版 EGA-Forge 工程（缺少 egaproject.toml），尚未迁移到新版结构"
+		if ver != "" {
+			msg = fmt.Sprintf("检测到旧版 EGA-Forge 工程（%s，缺少 egaproject.toml），尚未迁移到新版结构", ver)
+		}
+		r.add("manifest", Error, "project.legacy", "", root, msg, "运行 ega migrate --dry-run 预览迁移，确认后执行 ega migrate")
+		for _, group := range []string{"targets", "config", "code", "sync"} {
+			r.add(group, Skip, group+".skipped", "", "", "旧版工程尚未迁移", "")
+		}
 		return r
 	}
 	m, err := config.LoadManifest(root)

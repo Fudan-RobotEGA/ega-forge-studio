@@ -45,7 +45,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "sync", "update", "help", "completion", "doctor", "version", "__check-update":
+		case "sync", "update", "migrate", "help", "completion", "doctor", "version", "__check-update":
 			return
 		}
 	}
@@ -73,6 +73,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		commands.NewVersionCommand(version),
 		commands.NewUpdateCommand(version),
 		commands.NewSyncCommand(settings),
+		commands.NewMigrateCommand(settings),
 		commands.NewConfigCommand(settings),
 		commands.NewDeviceCommand(settings),
 		commands.NewDebugCommand(settings),

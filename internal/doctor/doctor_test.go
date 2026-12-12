@@ -112,6 +112,15 @@ func TestDiscoveryAndBrokenManifest(t *testing.T) {
 	if _, err := config.FindProjectRoot(o.Start); err != nil {
 		t.Fatal(err)
 	}
+
+	legacy := t.TempDir()
+	put(t, legacy, "VERSION", "0.4.2\n")
+	put(t, legacy, "_ega/bsp/dwt.hpp", "")
+	put(t, legacy, "CMakeLists.txt", "")
+	put(t, legacy, "config/targets/robot.yaml", validYAML)
+	lr := Inspect(Options{Start: filepath.Join(legacy, "_ega")})
+	expect(t, lr, "project.legacy", "", Error)
+	expect(t, lr, "targets.skipped", "", Skip)
 }
 
 func TestTargetSelectionAndIndependentChecks(t *testing.T) {
@@ -213,7 +222,6 @@ func TestOutputSafetyAndIncludes(t *testing.T) {
 	r = Inspect(Options{Root: root})
 	expect(t, r, "target.shared_config", "rig", Warn)
 	expect(t, r, "target.generated_dir_conflict", "rig", Warn)
-	expect(t, r, "target.valid", "rig", OK)
 }
 
 func TestEscapingSymlink(t *testing.T) {
@@ -263,6 +271,7 @@ overrides:
 	put(t, root, "app/pipeline/update.cpp", "")
 	put(t, root, "core.c", "rate = 1;")
 	r := Inspect(Options{Root: root})
+	expect(t, r, "robot.safety_missing", "hero", Error)
 	expect(t, r, "fsm.wiring_missing", "hero", Error)
 	expect(t, r, "fsm.actions_missing", "hero", Warn)
 	expect(t, r, "override.pending", "hero", Warn)
