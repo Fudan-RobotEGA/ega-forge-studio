@@ -14,6 +14,9 @@ type generationPlan struct {
 	warnings     []string
 	confirmation string
 	cleanup      []string
+	patches      []fsmWiringPatch
+	wiringErr    error
+	skipScaffold bool
 }
 
 // checkGeneration 供配置和状态机编辑共用。每次保存（包括确认后）都重新检查影响范围。
@@ -22,10 +25,7 @@ func checkGeneration(m *config.Manifest, cfg *config.Config, confirmation string
 	if err != nil {
 		return nil, err
 	}
-	if err := config.CheckGeneratedDir(m, item); err != nil {
-		return nil, err
-	}
-	if err := config.CheckScaffoldPaths(cfg); err != nil {
+	if err := config.CheckGenerationPaths(cfg); err != nil {
 		return nil, err
 	}
 	dir := path.Clean(item.GeneratedDir)
@@ -61,12 +61,20 @@ func checkGeneration(m *config.Manifest, cfg *config.Config, confirmation string
 		}
 		risks = append(risks, "生成时会删除以下文件：\n"+strings.Join(files, "\n"))
 	}
+	plan := &generationPlan{cleanup: stale}
 	if err := config.CheckGeneratedIncludes(m.Root, item); err != nil {
 		warnings = append(warnings, fmt.Sprintf("请核对自定义生成目录 %s 与源码引用：%v", dir, err))
-	}
-	if !cfg.IsBench() && dir != "app/generated" {
-		if err := config.CheckScaffoldIncludes(cfg.Root); err != nil {
-			warnings = append(warnings, "无法自动补齐脚手架，请手动核对。"+err.Error())
+		if !cfg.IsBench() {
+			plan.skipScaffold = true
+			plan.wiringErr = fmt.Errorf("请核对 %s 及其他源码的生成目录：%w", config.FsmRobotHeader, err)
+			if err := config.CheckScaffoldIncludes(cfg.Root); err != nil {
+				warnings = append(warnings, "目录存在冲突，暂不补齐脚手架。"+err.Error())
+			}
+		}
+	} else if !cfg.IsBench() && len(cfg.FsmNames()) > 0 {
+		plan.patches, plan.wiringErr = planFsmWiring(cfg)
+		for _, patch := range plan.patches {
+			risks = append(risks, patch.preview())
 		}
 	}
 	if len(risks) > 0 {
@@ -74,27 +82,33 @@ func checkGeneration(m *config.Manifest, cfg *config.Config, confirmation string
 		scope := []string{m.Root, cfg.Target, item.Config, item.ResolvedVariant(), dir}
 		scope = append(scope, shared...)
 		scope = append(scope, stale...)
+		for _, patch := range plan.patches {
+			scope = append(scope, patch.file, patch.before, patch.after)
+		}
 		token := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(scope, "\x00"))))
 		if confirmation != token {
 			return &generationPlan{warnings: append(risks, warnings...), confirmation: token}, nil
 		}
 	}
-	return &generationPlan{warnings: warnings, cleanup: stale}, nil
+	plan.warnings = warnings
+	return plan, nil
 }
 
 // generateTarget 只更新当前目标。自定义目录与默认模板不兼容时不补写应用代码。
-func (p *generationPlan) generateTarget(cfg *config.Config, wire bool) (config.GenerateResult, error, error) {
-	scaffold := !cfg.IsBench()
-	if scaffold && config.GeneratedDir(cfg) != filepath.Join(cfg.Root, "app", "generated") {
-		scaffold = config.CheckScaffoldIncludes(cfg.Root) == nil
-	}
-	generated, err := config.GenerateWithCleanup(cfg, scaffold, p.cleanup)
-	if err == nil && !scaffold && !cfg.IsBench() {
+func (p *generationPlan) generateTarget(cfg *config.Config) (config.GenerateResult, error, error) {
+	generated, err := config.GenerateWithCleanup(cfg, !p.skipScaffold, p.cleanup)
+	if err == nil && p.skipScaffold {
 		// 动作骨架不依赖默认生成目录，仍需为新状态机补齐，已有用户实现保留。
 		generated.Scaffolded, err = config.ScaffoldFsmActions(cfg.Root, cfg.FsmMachines())
 	}
-	if err != nil || !wire || cfg.IsBench() {
-		return generated, err, nil
+	if err != nil || p.wiringErr != nil {
+		return generated, err, p.wiringErr
 	}
-	return generated, nil, syncFsmWiring(cfg)
+	if err := applyFsmWiring(cfg.Root, p.patches); err != nil {
+		return generated, nil, err
+	}
+	if problems := config.CheckFsmWiring(cfg); len(problems) > 0 {
+		return generated, nil, problems[0]
+	}
+	return generated, nil, nil
 }

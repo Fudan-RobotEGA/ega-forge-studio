@@ -26,7 +26,8 @@ const varReadTimeout = 5 * time.Second
 
 // App 是绑定给前端的应用对象。
 type App struct {
-	ctx context.Context
+	ctx        context.Context
+	closeGuard atomic.Bool
 	// opMu 保护工程、编辑写入和调试源的切换。会话回调与演示循环不能持有该锁。
 	opMu       sync.Mutex
 	root       string
@@ -615,8 +616,22 @@ func demoValues(elapsed float64, fields []config.TelemetryField) []session.Telem
 	return values
 }
 
-// Quit 退出应用。
+// EnableCloseGuard 在前端注册监听后启用，窗口关闭和菜单退出走同一份草稿确认。
+func (a *App) EnableCloseGuard() { a.closeGuard.Store(true) }
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	if !a.closeGuard.Load() {
+		return false
+	}
+	if a.ctx != nil {
+		runtime.EventsEmit(ctx, "close-requested")
+	}
+	return true
+}
+
+// Quit 由前端确认后调用，放行本次原生关闭请求。
 func (a *App) Quit() {
+	a.closeGuard.Store(false)
 	if a.ctx != nil {
 		runtime.Quit(a.ctx)
 	}

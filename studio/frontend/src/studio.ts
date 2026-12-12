@@ -3,7 +3,7 @@ import { computed, reactive, ref, shallowRef } from "vue";
 import {
   backend,
   extra,
-  onReload,
+  onAppEvent,
   onSessionEvent,
   type DebugInfo,
   type FrameView,
@@ -726,7 +726,7 @@ export function start(): () => void {
       });
   }, 1000);
   const unsubscribeSession = onSessionEvent(handleEvent);
-  const unsubscribeReload = onReload(refreshSession);
+  const unsubscribeReload = onAppEvent("reload", refreshSession);
   void switchProject("载入工程", backend.project, true);
   return () => {
     window.clearInterval(rateTimer);

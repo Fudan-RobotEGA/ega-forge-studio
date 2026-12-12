@@ -78,50 +78,38 @@ func (a *App) ConfigDocument(target string) (ConfigDocumentSnapshot, error) {
 	if cfg, err := doc.Config(); err != nil {
 		snapshot.ParseError = err.Error()
 	} else {
-		snapshot.Problems = editorProblems(cfg)
+		snapshot.Problems = config.Validate(cfg)
 	}
 	return snapshot, nil
 }
 
-func editorProblems(cfg *config.Config) []config.Error {
-	problems := config.Validate(cfg)
-	if cfg.IsBench() && len(cfg.FsmNames()) > 0 {
-		problems = append(problems, config.Error{Path: "fsm", Message: "仅竞赛目标可引用状态机"})
-	}
-	return problems
-}
-
 // previewEdits 让预览和保存共用同一套节点合并、校验与移除保护。
-func previewEdits(m *config.Manifest, doc *config.Document, edits []config.Edit) (ConfigPreview, *config.Config, bool) {
+func previewEdits(m *config.Manifest, doc *config.Document, edits []config.Edit) (ConfigPreview, *config.Config) {
 	var preview ConfigPreview
 	before, err := doc.Config()
 	if err != nil {
-		preview.ParseError = err.Error()
-		return preview, nil, false
+		return ConfigPreview{ParseError: err.Error()}, nil
 	}
 	if err := doc.Apply(edits); err != nil {
-		preview.ParseError = err.Error()
-		return preview, nil, false
+		return ConfigPreview{ParseError: err.Error()}, nil
 	}
 	preview.Text, err = doc.Text()
 	if err != nil {
-		preview.ParseError = err.Error()
-		return preview, nil, false
+		return ConfigPreview{ParseError: err.Error()}, nil
 	}
 	preview.Changed = preview.Text != doc.Original()
 	cfg, err := doc.Config()
 	if err != nil {
 		preview.ParseError = err.Error()
-		return preview, nil, false
+		return preview, nil
 	}
-	preview.Problems = editorProblems(cfg)
+	preview.Problems = config.Validate(cfg)
 	oldNames, newNames := before.FsmNames(), cfg.FsmNames()
 	changed := !cfg.IsBench() && !slices.Equal(oldNames, newNames)
 	if changed {
 		preview.Problems = append(preview.Problems, checkRemovedFsm(m, oldNames, newNames)...)
 	}
-	// 已有引用也可能尚未接线，例如首次生成或上次接线失败后重试。
-	return preview, cfg, changed || !cfg.IsBench() && len(newNames) > 0
+	return preview, cfg
 }
 
 // PreviewConfig 应用一批编辑并返回渲染结果与校验问题，不写盘。
@@ -135,7 +123,7 @@ func (a *App) PreviewConfig(target, mapping string, edits []config.Edit) (Config
 	if err != nil {
 		return ConfigPreview{}, err
 	}
-	preview, _, _ := previewEdits(m, doc, edits)
+	preview, _ := previewEdits(m, doc, edits)
 	return preview, nil
 }
 
@@ -152,11 +140,7 @@ func (a *App) SaveConfig(target, mapping, revision string, edits []config.Edit, 
 	if err != nil {
 		return result, err
 	}
-	if err := config.CheckGeneratedDir(m, m.Targets.Items[target]); err != nil {
-		result.Problems = []config.Error{{Path: "generated_dir", Message: err.Error()}}
-		return result, nil
-	}
-	preview, cfg, wire := previewEdits(m, doc, edits)
+	preview, cfg := previewEdits(m, doc, edits)
 	result.Text, result.ParseError, result.Problems = preview.Text, preview.ParseError, preview.Problems
 	if result.ParseError != "" || len(result.Problems) > 0 {
 		return result, nil
@@ -167,7 +151,7 @@ func (a *App) SaveConfig(target, mapping, revision string, edits []config.Edit, 
 	}
 	plan, err := checkGeneration(m, cfg, confirmation)
 	if err != nil {
-		result.ParseError = err.Error()
+		result.Problems = []config.Error{{Path: "generated_dir", Message: err.Error()}}
 		return result, nil
 	}
 	result.Warnings, result.Confirmation = plan.warnings, plan.confirmation
@@ -184,7 +168,7 @@ func (a *App) SaveConfig(target, mapping, revision string, edits []config.Edit, 
 		return result, err
 	}
 	result.Status, result.Revision = "saved", latest
-	generated, generateErr, wiringErr := plan.generateTarget(cfg, wire)
+	generated, generateErr, wiringErr := plan.generateTarget(cfg)
 	result.Generated, result.Scaffolded, result.Removed = generated.Files, generated.Scaffolded, generated.Removed
 	if generateErr != nil {
 		result.GenerateError = generateErr.Error()

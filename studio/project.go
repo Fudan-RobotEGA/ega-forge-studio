@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -382,6 +383,13 @@ func (a *App) refreshDebugLocked(m *config.Manifest, target string) error {
 		if err := validateDebugTarget(edited); err != nil {
 			return err
 		}
+	}
+	// 只重新生成或修改设备、状态机等分区时，保留已采集的帧和演示循环。
+	if reflect.DeepEqual(a.config.Host(), edited.Host()) && reflect.DeepEqual(a.config.Debug(), edited.Debug()) &&
+		reflect.DeepEqual(a.config.VariableEntries(), edited.VariableEntries()) {
+		a.config = edited
+		a.session.SetConfig(edited)
+		return nil
 	}
 	a.installDebugLocked(edited, true)
 	if a.ctx != nil {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { backend } from "./api";
+import { backend, onAppEvent } from "./api";
 import { answerConfirm, confirmation, confirmDiscard, configDirty, editorVersion, fsmDirty, saveFeedback } from "./editors";
 import {
   applyTheme,
@@ -12,6 +12,7 @@ import {
   projectError,
   reloadProject,
   runOperation,
+  showNotice,
   demoMode,
   notice,
   noticeError,
@@ -56,6 +57,7 @@ const menuStyle = ref<Record<string, string>>({});
 const dialog = ref<{ title: string; body: string } | null>(null);
 
 let stopStudio: (() => void) | undefined;
+let stopCloseListener: (() => void) | undefined;
 
 function pageDisabled(page: Page): boolean {
   if (page === "fsm") return !canEditFsm.value;
@@ -91,7 +93,10 @@ function pickTheme(name: ThemeName): void {
 }
 
 function quit(): void {
+  if (busy.value || confirmation.value) return;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   closeMore();
+  saveFeedback.value = null;
   void runOperation(async () => {
     if (await confirmDiscard("退出 EGA-Studio")) await backend.quit();
   });
@@ -172,11 +177,14 @@ function onKeyDown(event: KeyboardEvent): void {
 
 onMounted(() => {
   stopStudio = start();
+  stopCloseListener = onAppEvent("close-requested", quit);
+  void backend.enableCloseGuard().catch(error => showNotice(String(error), true));
   window.addEventListener("click", closeMore);
   window.addEventListener("keydown", onKeyDown);
 });
 
 onBeforeUnmount(() => {
+  stopCloseListener?.();
   stopStudio?.();
   window.removeEventListener("click", closeMore);
   window.removeEventListener("keydown", onKeyDown);

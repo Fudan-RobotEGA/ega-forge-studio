@@ -34,7 +34,7 @@ let disposed = false;
 const NAME_PATTERN = /^[a-z][a-z0-9_]*$/;
 const canCreate = computed(
   () =>
-    NAME_PATTERN.test(newName.value) &&
+    NAME_PATTERN.test(newName.value) && newName.value !== "robots" &&
     !files.value.some((entry) => entry.exists && entry.name === newName.value)
 );
 
@@ -132,13 +132,13 @@ async function loadFiles(name = current.value): Promise<void> {
     const list = await fsmApi.files(project.value.editTarget);
     if (disposed) return;
     const entries = list.files ?? [];
-    const selected = entries.find(entry => entry.exists && entry.name === name) ?? entries.find(entry => entry.exists);
-    const view = selected ? await fsmApi.read(selected.name) : null;
-    if (disposed) return;
     files.value = entries;
     fsmDraft.mapping = list.mapping;
     fsmDraft.yamlRevision = list.revision;
-    displayFile(view);
+    // 单个文件读取失败时仍保留可选择的目录和原草稿。
+    const selected = entries.find(entry => entry.exists && entry.name === name) ?? entries.find(entry => entry.exists);
+    const view = selected ? await fsmApi.read(selected.name) : null;
+    if (!disposed) displayFile(view);
   } finally {
     loading.value = false;
   }
@@ -305,6 +305,7 @@ onBeforeUnmount(() => {
           <p v-if="newName && !NAME_PATTERN.test(newName)" class="hint fsm-new-hint">
             名字只能是小写字母、数字和下划线，且以字母开头
           </p>
+          <p v-else-if="newName === 'robots'" class="hint fsm-new-hint">robots 是聚合头保留名</p>
           <p v-else-if="newName && !canCreate" class="hint fsm-new-hint">
             同名状态机已经存在
           </p>

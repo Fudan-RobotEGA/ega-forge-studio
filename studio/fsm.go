@@ -18,9 +18,6 @@ import (
 // 状态机页的绑定。配置是纯文本 Mermaid，界面只做「文本 + 预览 +
 // 只读摘要」，不产生第二份真相：保存写回同一个文件。
 
-// fsmNamePattern 匹配状态机名字。
-var fsmNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-
 const invalidFsmName = "状态机名字只能是小写字母、数字和下划线，且以字母开头"
 
 // FsmFileInfo 是状态机文件在界面上的条目。
@@ -165,7 +162,7 @@ func fsmRelativePath(name string) string {
 }
 
 func fsmPath(root, name string) (string, error) {
-	if !fsmNamePattern.MatchString(name) {
+	if !config.ValidFsmName(name) {
 		return "", errors.New(invalidFsmName)
 	}
 	if err := config.CheckProjectPath(root, fsmRelativePath(name)); err != nil {
@@ -200,7 +197,7 @@ func (a *App) FsmFiles(target string) (FsmList, error) {
 	}
 	referenced := cfg.FsmNames()
 	for _, name := range referenced {
-		if !slices.Contains(names, name) && fsmNamePattern.MatchString(name) {
+		if !slices.Contains(names, name) && config.ValidFsmName(name) {
 			names = append(names, name)
 		}
 	}
@@ -256,7 +253,7 @@ func (a *App) FsmRead(name string) (FsmFileView, error) {
 
 // FsmAnalyze 只解析不写盘：编辑器里的实时预览与摘要走这条路径。
 func (a *App) FsmAnalyze(name, text string) FsmSummary {
-	if !fsmNamePattern.MatchString(name) {
+	if !config.ValidFsmName(name) {
 		return summarizeFsm(name, nil, errors.New(invalidFsmName))
 	}
 	machine, parseErr := config.ParseFsm(fsmRelativePath(name), name, []byte(text))
@@ -316,14 +313,18 @@ func (r *FsmResult) ready(m *config.Manifest, cfg *config.Config, pendingName, c
 	return plan
 }
 
-func (r *FsmResult) generate(plan *generationPlan, cfg *config.Config, wire bool) {
-	generated, generateErr, wiringErr := plan.generateTarget(cfg, wire)
+func (r *FsmResult) generate(plan *generationPlan, cfg *config.Config, app *App, m *config.Manifest) {
+	generated, generateErr, wiringErr := plan.generateTarget(cfg)
 	r.Generated = generated.Files
 	if generateErr != nil {
 		r.GenerateError = generateErr.Error()
 	}
 	if wiringErr != nil {
 		r.WiringError = wiringErr.Error()
+	}
+	// 仅修复 Markdown 也可能让之前无效的默认调试目标恢复可用。
+	if err := app.refreshDebugLocked(m, cfg.Target); err != nil {
+		r.Warnings = append(r.Warnings, "刷新调试配置失败："+err.Error())
 	}
 }
 
@@ -380,7 +381,7 @@ func (a *App) FsmSave(target, mapping, name, revision, text, confirmation string
 	}
 	result.Status = "saved"
 	if plan != nil {
-		result.generate(plan, cfg, false)
+		result.generate(plan, cfg, a, m)
 	}
 	return result, nil
 }
@@ -496,12 +497,7 @@ func (a *App) changeFsmReference(target, mapping, name, revision, confirmation s
 		}
 	}
 	result.Status = "saved"
-	result.generate(plan, cfg, true)
-	if changed {
-		if err := a.refreshDebugLocked(m, target); err != nil {
-			result.Warnings = append(result.Warnings, "刷新调试配置失败："+err.Error())
-		}
-	}
+	result.generate(plan, cfg, a, m)
 	return result, nil
 }
 
@@ -562,8 +558,8 @@ func checkRemovedFsm(m *config.Manifest, before, after []string) []config.Error 
 		if err != nil {
 			return err
 		}
-		for _, match := range fsmInclude.FindAllSubmatch(source, -1) {
-			name := string(match[1])
+		for _, match := range fsmInclude.FindAllStringSubmatch(config.CppSource(string(source)), -1) {
+			name := match[1]
 			if slices.Contains(removed, name) {
 				rel, err := filepath.Rel(m.Root, path)
 				if err != nil {

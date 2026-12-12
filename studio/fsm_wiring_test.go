@@ -44,7 +44,7 @@ namespace ega::app::pipeline
 `
 
 func TestPatchRobotWiringAddsLines(t *testing.T) {
-	patched, err := patchRobotWiring(wiringRobot)
+	patched, err := patchRobotWiring(wiringRobot, config.FsmRobotsInclude)
 	if err != nil {
 		t.Fatalf("接线失败: %v", err)
 	}
@@ -68,11 +68,11 @@ func TestPatchRobotWiringAddsLines(t *testing.T) {
 }
 
 func TestPatchRobotWiringIsIdempotent(t *testing.T) {
-	once, err := patchRobotWiring(wiringRobot)
+	once, err := patchRobotWiring(wiringRobot, config.FsmRobotsInclude)
 	if err != nil {
 		t.Fatalf("接线失败: %v", err)
 	}
-	twice, err := patchRobotWiring(once)
+	twice, err := patchRobotWiring(once, config.FsmRobotsInclude)
 	if err != nil {
 		t.Fatalf("二次接线失败: %v", err)
 	}
@@ -83,11 +83,11 @@ func TestPatchRobotWiringIsIdempotent(t *testing.T) {
 
 func TestPatchRobotWiringKeepsExistingLines(t *testing.T) {
 	// 接线是固定的：拆线不是它的活，聚合头永远存在。
-	wired, err := patchRobotWiring(wiringRobot)
+	wired, err := patchRobotWiring(wiringRobot, config.FsmRobotsInclude)
 	if err != nil {
 		t.Fatalf("接线失败: %v", err)
 	}
-	again, err := patchRobotWiring(wired)
+	again, err := patchRobotWiring(wired, config.FsmRobotsInclude)
 	if err != nil {
 		t.Fatalf("二次接线失败: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestPatchRobotWiringKeepsExistingLines(t *testing.T) {
 func TestPatchRobotWiringReportsMissingAnchor(t *testing.T) {
 	// 没有设备成员宏就插不进成员：宁可报错，也不能把文件改坏。
 	broken := strings.Replace(wiringRobot, "EGA_ROBOT_DEVICE_MEMBERS", "// 这里没有设备成员宏", 1)
-	if _, err := patchRobotWiring(broken); err == nil {
+	if _, err := patchRobotWiring(broken, config.FsmRobotsInclude); err == nil {
 		t.Error("锚点缺失时应当报错")
 	}
 }
@@ -188,7 +188,7 @@ func TestCustomWiringRequiresVerifiedInclude(t *testing.T) {
 	robot := strings.ReplaceAll(wiringRobot, "generated/", "custom/")
 	write(config.FsmRobotHeader, robot)
 	write(config.FsmUpdateSource, wiringUpdate)
-	if err := syncFsmWiring(cfg); err == nil || !strings.Contains(err.Error(), config.FsmRobotHeader) {
+	if _, err := planFsmWiring(cfg); err == nil || !strings.Contains(err.Error(), config.FsmRobotHeader) {
 		t.Fatalf("自定义目录缺少明确的引用，应提示具体文件：%v", err)
 	}
 	if readFsmTestFile(t, root, config.FsmRobotHeader) != robot || readFsmTestFile(t, root, config.FsmUpdateSource) != wiringUpdate {
@@ -197,7 +197,11 @@ func TestCustomWiringRequiresVerifiedInclude(t *testing.T) {
 	const include = `#include "custom/fsm_robots_generated.hpp"`
 	write(config.FsmRobotHeader, include+"\n"+robot)
 	for range 2 {
-		if err := syncFsmWiring(cfg); err != nil {
+		patches, err := planFsmWiring(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyFsmWiring(root, patches); err != nil {
 			t.Fatal(err)
 		}
 	}

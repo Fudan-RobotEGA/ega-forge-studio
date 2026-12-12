@@ -113,7 +113,7 @@ const fsmSelectable = computed(() =>
 
 const treeSections = computed<string[]>(() => canEditFsm.value
   ? ["overview", "host", "devices", "safety", "debug", "fsm", "overrides"]
-  : ["overview", "host", "devices", "daq", "overrides"]
+  : ["overview", "host", "devices", "daq", ...(asList(store.baseline.fsm).length ? ["fsm"] : []), "overrides"]
 );
 
 const counts = computed(() => ({
@@ -443,7 +443,9 @@ function save(mode: "save" | "overwrite" | "generate" = "save"): void {
         ...(result.warnings ?? [])
       ].filter(Boolean);
       if (messages.length) {
-        const title = generateOnly ? (result.generateError ? "生成失败" : "已生成当前目标") : "配置已保存";
+        const title = generateOnly
+          ? (result.generateError ? "生成失败" : result.wiringError ? "已生成文件，接线未完成" : "已生成当前目标")
+          : "配置已保存";
         saveFeedback.value = { title, message: messages.join("\n") };
       } else {
         const parts = [(generateOnly ? "已生成 " : "已保存并生成 ") + (result.generated ?? []).length + " 个文件"];
@@ -754,7 +756,7 @@ onBeforeUnmount(() => {
             :draft="store.draft"
           />
 
-          <div v-else-if="canEditFsm && store.section === 'fsm'" class="config-section">
+          <div v-else-if="store.section === 'fsm'" class="config-section">
             <header class="config-section-head">
               <h2>状态机 <small class="muted">{{ counts.fsm }} 个</small></h2>
             </header>
@@ -777,7 +779,8 @@ onBeforeUnmount(() => {
               </tbody>
             </table>
 
-            <div class="config-add-row">
+            <p v-if="!canEditFsm" class="hint">Bench 目标不使用状态机，请移除已有引用后保存。状态图文件将保留。</p>
+            <div v-else class="config-add-row">
               <select @change="addFsm">
                 <option value="">添加状态机…</option>
                 <option v-for="name in fsmSelectable" :key="name" :value="name">{{ name }}</option>

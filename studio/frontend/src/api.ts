@@ -129,6 +129,7 @@ export const backend = {
   reload: () => call<ProjectInfo>("Reload"),
   setEditTarget: (target: string) => call<ProjectInfo>("SetEditTarget", target),
   setDebugTarget: (target: string) => call<ProjectInfo>("SetDebugTarget", target),
+  enableCloseGuard: () => call<void>("EnableCloseGuard"),
   quit: () => call<void>("Quit"),
   saveText: (defaultName: string, contents: string) => call<string>("SaveText", defaultName, contents)
 };
@@ -170,12 +171,12 @@ export function onMenu(handler: (payload: { page?: string }) => void): () => voi
   return runtime.EventsOn("menu", (payload) => handler(payload as { page?: string }));
 }
 
-export function onReload(handler: () => void): () => void {
+export function onAppEvent(name: "reload" | "close-requested", handler: () => void): () => void {
   const runtime = (window as unknown as {
-    runtime?: { EventsOn: (name: string, callback: (payload: unknown) => void) => () => void };
+    runtime?: { EventsOn: (name: string, callback: () => void) => () => void };
   }).runtime;
-  if (!runtime?.EventsOn) return () => undefined;
-  return runtime.EventsOn("reload", () => handler());
+  if (!runtime?.EventsOn) throw new Error("Wails 事件绑定不可用");
+  return runtime.EventsOn(name, handler);
 }
 /** 配置页使用：保留键顺序和标量原文的 YAML 节点。 */
 export interface ConfigNode {
