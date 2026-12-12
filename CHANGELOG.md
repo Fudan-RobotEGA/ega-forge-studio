@@ -2,6 +2,12 @@
 
 本文件记录 EGA-Forge Studio（`EGA-CLI` 与 `EGA-Studio`）的独立发布变更。
 
+## 0.6.3
+
+- 新增 `ega migrate` 旧版工程（0.3.x / 0.4.x）迁移与验证命令：支持 `--dry-run` 预览、`--to` 指定目标版本、`--yes`、`--force`、`--no-backup` 与 `--build` 编译验证；自动识别旧版工程并生成 `egaproject.toml`（将旧 `config/targets/test.yaml` 自动对齐重命名为 `bench.yaml`）、清理旧框架残留、同步新版框架文件、精确改写业务源码行首 `#include "_ega/..."`、创建本地 Git 回滚标签 `pre-migrate-*`，并在迁移后自动运行 `ega doctor` 验证。
+- 增强旧版工程识别与诊断：在旧工程中执行常规命令或 `ega doctor` 时自动检测旧版结构并引导迁移；`ega doctor` 新增 `app/robot.hpp` 的 `v0.3.1+` 安全接口缺失检测，并优化构建目标摘要去重显示。
+- 增强 `ega sync` 上游清单同步能力：同步前自动读取目标版本的 `egaproject.toml`，拦截不兼容的 `manifest_version` 大版本升级（引导运行 `ega migrate`）与过旧的 CLI 版本（引导运行 `ega update`），并在用户确认（或 `--yes`）后原地更新 `[forge].version`、上游抬高的 `[forge].min_cli` 及 `[sync].managed` 增量，保留用户的 `[project]`、`[targets]`、`[sync].exclude` 与自定义注释。
+
 ## 0.6.2
 
 - 升级自动版本检测为**零阻塞后台刷新架构**：统一缓存至 `~/.ega/update-check.json`（成功缓存 24 小时、断网/超时失败冷却 6 小时、后台拉起 1 分钟防并发冷却），前台命令结束时仅读本地缓存即刻输出提示，缓存过期时通过脱离终端的后台进程静默刷新，避免赛场或离线环境下阻塞前台命令。
