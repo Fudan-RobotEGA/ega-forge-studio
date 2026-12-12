@@ -455,9 +455,7 @@ func fetchUpstreamTagToTemp(url, tag string) (string, error) {
 //   - "**"           跨零层或多层目录通配
 type syncRule struct {
 	raw     string
-	dirOnly bool
 	hasGlob bool
-	pattern string // 规范化后的 POSIX 相对模式
 	regex   *regexp.Regexp
 }
 
@@ -492,9 +490,7 @@ func compileSyncRules(rawRules []string) ([]syncRule, error) {
 		}
 		rules = append(rules, syncRule{
 			raw:     trimmed,
-			dirOnly: dirOnly,
 			hasGlob: strings.ContainsAny(cleaned, "*?["),
-			pattern: pattern,
 			regex:   re,
 		})
 	}

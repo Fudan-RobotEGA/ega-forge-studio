@@ -169,7 +169,7 @@ func inspectToolchainWith(probe toolchainProbe, specs []ToolSpec) ToolchainRepor
 			item.Path = path
 			item.State = ToolStateOK
 			if raw, verErr := probe.runVersion(path); verErr == nil {
-				item.Version = ParseToolVersion(spec.Name, raw)
+				item.Version = ParseToolVersion(raw)
 			}
 			if spec.MinVersion != "" && (item.Version == "" || !VersionAtLeast(item.Version, spec.MinVersion)) {
 				item.State = ToolStateOutdated
@@ -199,7 +199,7 @@ var (
 )
 
 // ParseToolVersion 从工具的 --version 输出首行提取版本号。
-func ParseToolVersion(name string, raw string) string {
+func ParseToolVersion(raw string) string {
 	firstLine := strings.TrimSpace(strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")[0])
 	if firstLine == "" {
 		return ""

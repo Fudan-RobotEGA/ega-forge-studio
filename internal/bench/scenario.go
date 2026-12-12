@@ -650,18 +650,6 @@ func WriteRunReport(dir string, analysis Analysis) error {
 	return WriteReport(dir, analysis)
 }
 
-// AnalyzeDir 是对 bench.Analyze + 落盘 + 单步报告的组合，供 bench capture 复用。
-func AnalyzeDir(dir string) (Analysis, error) {
-	analysis, err := AnalyzeRun(dir)
-	if err != nil {
-		return Analysis{}, err
-	}
-	if err := WriteRunReport(dir, analysis); err != nil {
-		return Analysis{}, err
-	}
-	return analysis, nil
-}
-
 // durationOf 返回与 schema 无关的采集时长。
 func durationOf(analysis Analysis) float64 {
 	if analysis.Metrics != nil {

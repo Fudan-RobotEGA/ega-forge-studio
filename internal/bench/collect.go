@@ -338,7 +338,6 @@ type motionTracker struct {
 	startEuler  [3]float64
 	quietSince  float64
 	quietSet    bool
-	motionTime  float64
 	motionCount int
 	holdActive  bool
 	holdStart   float64
@@ -816,11 +815,6 @@ func angularDistance(a [3]float64, b [3]float64) float64 {
 		math.Sin(roll)*math.Sin(pitch)
 	cosine = clamp(cosine, -1, 1)
 	return math.Acos(cosine) * 180 / math.Pi
-}
-
-// Samples 返回已累积的样本数。
-func (collector *Collector) Samples() int {
-	return collector.samples
 }
 
 // Result 汇总统计量。

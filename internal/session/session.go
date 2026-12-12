@@ -120,13 +120,6 @@ func (s *Session) Subscribe(listener func(Event)) func() {
 	}
 }
 
-// Connected 报告是否已连接。
-func (s *Session) Connected() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.link != nil
-}
-
 // Status 返回当前状态快照。
 func (s *Session) Status() Status {
 	s.mu.Lock()

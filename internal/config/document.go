@@ -100,9 +100,6 @@ func ParseDocument(root, target, filePath string, raw []byte) (*Document, error)
 	}, nil
 }
 
-// Root 返回项目根目录。
-func (d *Document) Root() string { return d.root }
-
 // Path 返回配置文件路径。
 func (d *Document) Path() string { return d.path }
 
@@ -111,9 +108,6 @@ func (d *Document) Target() string { return d.target }
 
 // Revision 返回磁盘内容的版本号（sha256 十六进制）。
 func (d *Document) Revision() string { return d.revision }
-
-// CRLF 报告原文件是否使用 CRLF 行尾。
-func (d *Document) CRLF() bool { return d.crlf }
 
 // Original 返回打开时的文本（LF 行尾），供前端做 diff 基线。
 func (d *Document) Original() string { return d.source }
@@ -131,11 +125,6 @@ func (d *Document) Apply(edits []Edit) error {
 		}
 	}
 	return nil
-}
-
-// Remove 删除一个键。
-func (d *Document) Remove(path ...string) error {
-	return d.apply(Edit{Path: path})
 }
 
 // Set 设置一个值；value 会被序列化成 JSON 再按 YAML 解析。

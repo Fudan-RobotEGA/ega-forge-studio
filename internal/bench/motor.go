@@ -1,7 +1,6 @@
 package bench
 
 import (
-	"errors"
 	"math"
 	"sort"
 
@@ -41,7 +40,6 @@ type motorPoint struct {
 	position float64
 	velocity float64
 	torque   float64
-	state    uint16
 }
 
 // StepReport 描述一次参考阶跃的响应品质。
@@ -199,7 +197,6 @@ func (collector *MotorCollector) Add(t float64, sample MotorInput) {
 		position: float64(sample.PositionRad),
 		velocity: speed,
 		torque:   torque,
-		state:    sample.State,
 	}
 	collector.points = append(collector.points, point)
 
@@ -966,5 +963,3 @@ func maxSlice(values []float64) float64 {
 	}
 	return highest
 }
-
-var errNoSegments = errors.New("没有可分析的参考段")

@@ -323,7 +323,6 @@ var protocolTypes = map[string]protocolType{
 
 type protocolField struct {
 	name  string
-	kind  string
 	cpp   string
 	size  int64
 	count int64
@@ -349,7 +348,7 @@ func protocolFields(device *Map, direction string) []protocolField {
 		if parsed, ok := asInt(mustGet(field, "count")); ok {
 			count = parsed
 		}
-		result = append(result, protocolField{name: name, kind: typeName, cpp: fieldType.cpp, size: fieldType.size, count: count})
+		result = append(result, protocolField{name: name, cpp: fieldType.cpp, size: fieldType.size, count: count})
 	}
 	return result
 }

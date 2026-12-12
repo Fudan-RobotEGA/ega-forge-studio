@@ -108,8 +108,6 @@ const (
 
 // 接线所在的文件（相对项目根）。
 const (
-	// FsmRobotsGeneratedName 是聚合头在生成目录里的文件名。
-	FsmRobotsGeneratedName = "fsm_robots_generated.hpp"
 	// FsmRobotHeader 是应用侧持有状态机成员的文件。
 	FsmRobotHeader = "app/robot.hpp"
 	// FsmUpdateSource 是应用侧推进状态机的文件。
@@ -129,11 +127,6 @@ func FsmFilePath(root, name string) string {
 // FsmActionsPath 返回某个状态机的动作类头文件路径。
 func FsmActionsPath(root, name string) string {
 	return filepath.Join(root, "app", FsmDirectory, name+"_actions.hpp")
-}
-
-// FsmRobotsGeneratedPath 返回状态机聚合头的路径。
-func FsmRobotsGeneratedPath(root string) string {
-	return filepath.Join(root, "app", "generated", FsmRobotsGeneratedName)
 }
 
 // FsmGeneratedPath 返回某个状态机的生成头文件路径。

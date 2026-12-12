@@ -19,7 +19,7 @@ func TestParseToolVersionAndAtLeast(t *testing.T) {
 		{"git", "git version 2.45.2", "2.45.2"},
 	}
 	for _, tc := range cases {
-		if got := ParseToolVersion(tc.name, tc.raw); got != tc.want {
+		if got := ParseToolVersion(tc.raw); got != tc.want {
 			t.Fatalf("ParseToolVersion(%q) = %q, want %q", tc.name, got, tc.want)
 		}
 	}

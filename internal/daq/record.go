@@ -29,7 +29,6 @@ var ErrLogFormat = errors.New("不是 .egalog 采集文件")
 type Recorder struct {
 	file   *os.File
 	writer *bufio.Writer
-	frames int
 	bytes  int64
 }
 
@@ -76,13 +75,9 @@ func (recorder *Recorder) Write(frame Frame) error {
 	if _, err := recorder.writer.Write(encoded); err != nil {
 		return fmt.Errorf("写入采集帧失败: %w", err)
 	}
-	recorder.frames++
 	recorder.bytes += int64(len(encoded))
 	return nil
 }
-
-// Frames 返回已经写入的帧数。
-func (recorder *Recorder) Frames() int { return recorder.frames }
 
 // Bytes 返回已经写入的帧字节数，不含文件头。
 func (recorder *Recorder) Bytes() int64 { return recorder.bytes }

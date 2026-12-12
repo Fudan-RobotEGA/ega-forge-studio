@@ -21,12 +21,12 @@ func Execute(version string) int {
 		fmt.Fprintln(os.Stderr, utils.FormatStatus("ERROR", err.Error()))
 		return 1
 	}
-	checkForUpdateAfterCommand(settings, executed, version)
+	checkForUpdateAfterCommand(settings, executed)
 	return 0
 }
 
 // checkForUpdateAfterCommand 在命令正常结束后检查新版本；检查是提示性的，失败即忽略。
-func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command, version string) {
+func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command) {
 	if settings.SkipUpdateCheck || os.Getenv("EGA_NO_UPDATE_CHECK") == "1" {
 		return
 	}

@@ -551,18 +551,6 @@ func RenderBenchDaqConfig(config *Config) string {
 	return output.String()
 }
 
-// cppStringLiteral 把单行文本写成 C++ 字符串字面量。
-func cppStringLiteral(value string) string {
-	replacer := strings.NewReplacer(
-		`\`, `\\`,
-		`"`, `\"`,
-		"\n", `\n`,
-		"\r", `\r`,
-		"\t", `\t`,
-	)
-	return `"` + replacer.Replace(value) + `"`
-}
-
 // RenderRobotSafety 生成 Robot 的输出许可、离线分级与设备安全动作。
 // 决策（safety_update）与动作（safety_output）分开：决策只判断，动作由调用点发起。
 // 安全策略只决定“什么时候停”，各设备自己的 safe_stop/safe_restore/revive 决定“怎么停”。

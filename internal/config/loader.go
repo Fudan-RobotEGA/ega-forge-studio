@@ -36,22 +36,6 @@ func FindProjectRoot(start string) (string, error) {
 	}
 }
 
-// ConfigFilePath 根据项目根目录的 egaproject.toml 返回目标配置文件的绝对路径。
-func ConfigFilePath(root, target string) (string, error) {
-	manifest, err := LoadManifest(root)
-	if err != nil {
-		return "", err
-	}
-	if target == "" {
-		target = manifest.Targets.Default
-	}
-	item, err := manifest.Target(target)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, filepath.FromSlash(item.Config)), nil
-}
-
 // Load 根据项目根目录的 egaproject.toml 读取并解析目标配置。
 // 当 target 为空时自动使用 [targets].default。
 func Load(root, target string) (*Config, error) {

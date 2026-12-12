@@ -108,11 +108,6 @@ type StreamParser struct {
 	ErrorCount int
 }
 
-// Reset 丢弃缓冲与错误计数之外的状态。
-func (parser *StreamParser) Reset() {
-	parser.buffer = nil
-}
-
 // Feed 追加一段字节流并返回本次可解析出的完整帧。
 func (parser *StreamParser) Feed(data []byte) []Frame {
 	parser.buffer = append(parser.buffer, data...)
