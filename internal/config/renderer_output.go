@@ -877,7 +877,7 @@ func RenderRobotStartup(config *Config) string {
 
 // GeneratedDir 返回该目标的生成目录。
 //
-// 目录里的文件全部受管：OutputFiles 写出来的每一个都是生成物，目录里的其它
+// 生成目录由工具统一维护：OutputFiles 写出来的每一个都是生成物，目录里的其它
 // 文件就是配置不再要求的残留。
 func GeneratedDir(config *Config) string {
 	if config.GeneratedDir != "" {

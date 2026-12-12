@@ -59,7 +59,7 @@ func (r *Report) syncRules(s config.SyncManifest) {
 	}
 	hits, excluded := make([]bool, len(managed)), make([]bool, len(exclude))
 	business := map[string]bool{}
-	// 只进入受管规则可能命中的顶层目录，避免扫描 build/ 等无关目录。
+	// 只进入同步规则可能命中的顶层目录，避免扫描 build/ 等无关目录。
 	top := map[string]bool{}
 	wildcard := false
 	for _, rule := range managed {
@@ -67,7 +67,7 @@ func (r *Report) syncRules(s config.SyncManifest) {
 		top[first] = true
 		wildcard = wildcard || strings.ContainsAny(first, "*?[")
 	}
-	// 单次遍历检查通配规则和豁免范围，不通过 Git 枚举文件，不跟随符号链接。
+	// 单次遍历检查通配规则和排除范围，不通过 Git 枚举文件，不跟随符号链接。
 	err := filepath.WalkDir(r.Root, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

@@ -322,7 +322,7 @@ exclude = ["_egadapter/entry.cpp", "unused/"]
 	}
 	for _, c := range r.Checks {
 		if c.Path == "_egadapter/entry.cpp" {
-			t.Fatalf("误报豁免路径：%+v", c)
+			t.Fatalf("误报排除路径：%+v", c)
 		}
 	}
 }

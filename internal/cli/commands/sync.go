@@ -2,7 +2,7 @@ package commands
 
 // sync.go 实现 ega sync：依据 egaproject.toml 中的 [forge] 与 [sync] 声明，
 // 使用锚定项目根目录的类 .gitignore 路径规则（支持 dir/、单文件、*、?、**），
-// 从上游 EGA-Forge 仓库拉取指定稳定版本并镜像同步受管路径（managed），跳过豁免路径（exclude），
+// 从上游 EGA-Forge 仓库拉取指定稳定版本并镜像同步 [sync].managed 路径，跳过 [sync].exclude 排除路径，
 // 同步成功后原地更新 [forge].version；业务目录与项目外部文件绝不触碰。
 
 import (
@@ -35,13 +35,13 @@ const (
 	updateGitTimeout = 30 * time.Second
 )
 
-// NewSyncCommand 创建基于 egaproject.toml 受管路径的项目同步命令。
+// NewSyncCommand 创建基于 egaproject.toml 同步规则的项目同步命令。
 func NewSyncCommand(settings *utils.Options) *cobra.Command {
 	var yes bool
 	var force bool
 	command := &cobra.Command{
 		Use:   "sync [version]",
-		Short: "按 egaproject.toml 同步 EGA-Forge 受管文件到指定或最新稳定版本",
+		Short: "按 egaproject.toml 同步 EGA-Forge 框架文件到指定或最新稳定版本",
 		Args:  cobra.MaximumNArgs(1),
 		Example: strings.Join([]string{
 			"  ega sync",
@@ -70,7 +70,7 @@ func NewSyncCommand(settings *utils.Options) *cobra.Command {
 		},
 	}
 	command.Flags().BoolVar(&yes, "yes", false, "跳过确认提示，适用于自动化")
-	command.Flags().BoolVar(&force, "force", false, "忽略受管路径的本地未提交修改，强制覆盖同步")
+	command.Flags().BoolVar(&force, "force", false, "忽略同步路径下的本地未提交修改，强制覆盖同步")
 	return command
 }
 
@@ -182,7 +182,7 @@ func promptToSync(tag, current string, managedCount int) (bool, error) {
 	if !stdinIsTTY() || !utils.StdoutIsTTY() {
 		return false, errors.New("非交互终端请使用 `ega sync --yes` 确认同步。")
 	}
-	fmt.Printf("将按 %d 条受管规则把项目从 %s 同步到 %s。继续？[y/N] ", managedCount, current, tag)
+	fmt.Printf("将按 %d 条同步规则把项目从 %s 同步到 %s。继续？[y/N] ", managedCount, current, tag)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && line == "" {
 		return false, nil
@@ -191,13 +191,13 @@ func promptToSync(tag, current string, managedCount int) (bool, error) {
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), nil
 }
 
-// syncProject 执行基于 egaproject.toml 的受管路径同步；所有路径解析严格限定在 manifest.Root 内。
+// syncProject 执行基于 egaproject.toml 的同步；所有路径解析严格限定在 manifest.Root 内。
 func syncProject(manifest *config.Manifest, opts syncOptions) error {
 	if manifest.Project.Type == config.ProjectTypeForge {
 		return errors.New("当前项目类型为 forge（模板源仓库本身），禁止执行 ega sync 覆盖自身。")
 	}
 	if len(manifest.Sync.Managed) == 0 {
-		return fmt.Errorf("%s 中的 [sync].managed 为空，没有需要同步的受管路径。", config.ManifestFileName)
+		return fmt.Errorf("%s 中的 [sync].managed 为空，没有需要同步的路径。", config.ManifestFileName)
 	}
 	absRoot, err := filepath.Abs(manifest.Root)
 	if err != nil {
@@ -220,7 +220,7 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 		}
 		if len(dirty) > 0 {
 			return fmt.Errorf(
-				"受管路径存在未提交的本地修改，已中止同步：\n  %s\n请先提交/还原修改，或使用 --force 强制覆盖，或将自定义路径加入 %s 的 [sync].exclude。",
+				"同步范围内存在未提交的本地修改，已中止同步：\n  %s\n请先提交或还原修改，或使用 --force 强制覆盖，或将自定义路径加入 %s 的 [sync].exclude。",
 				strings.Join(dirty, "\n  "),
 				config.ManifestFileName,
 			)
@@ -273,7 +273,7 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 			}
 			if len(dirty) > 0 {
 				return fmt.Errorf(
-					"新增受管路径存在未提交的本地修改，已中止同步：\n  %s\n请先提交/还原修改，或使用 --force 强制覆盖，或将自定义路径加入 %s 的 [sync].exclude。",
+					"新增同步路径下存在未提交的本地修改，已中止同步：\n  %s\n请先提交或还原修改，或使用 --force 强制覆盖，或将自定义路径加入 %s 的 [sync].exclude。",
 					strings.Join(dirty, "\n  "),
 					config.ManifestFileName,
 				)
@@ -310,7 +310,7 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 	}
 
 	fmt.Println(utils.FormatStatus("OK", fmt.Sprintf(
-		"已同步受管路径到 %s（更新 %d 个文件，未变更 %d 个，清理 %d 个旧文件，跳过 %d 个豁免文件）",
+		"已同步到 %s（更新 %d 个文件，未变更 %d 个，清理 %d 个旧文件，跳过 %d 个排除文件）",
 		targetTag.name, stats.updated, stats.unchanged, stats.removed, stats.skipped,
 	)))
 	return nil
@@ -355,7 +355,7 @@ func planUpstreamManifestSync(local *config.Manifest, stagingDir, targetTag, cli
 		plan.NextMinCLI = upManifest.Forge.MinCLI
 	}
 
-	// 计算 [sync].managed 增量：追加上游新增的受管路径，移除上游已废弃且不再存在的受管路径。
+	// 计算 [sync].managed 增量：追加上游新增的同步路径，移除上游已废弃且不再存在的同步路径。
 	normalizeKey := func(raw string) string {
 		trimmed := strings.TrimSpace(raw)
 		cleaned := path.Clean(trimmed)
@@ -606,23 +606,23 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncrule
 		return stats, fmt.Errorf("扫描上游同步目录失败: %w", err)
 	}
 
-	// 对不含通配符的显式路径规则，如果上游一个文件都没命中且未被 exclude 豁免，给出明确错误避免静默拼写错误。
+	// 对不含通配符的显式路径规则，如果上游一个文件都没命中且未被 exclude 排除，给出明确错误避免静默拼写错误。
 	for i, rule := range managed {
 		if ruleHits[i] == 0 && !rule.HasGlob {
 			base := strings.TrimSuffix(rule.Raw, "/")
 			if matchesSyncRules(base, exclude) {
 				continue
 			}
-			return stats, fmt.Errorf("上游目标版本中未找到受管路径 %q", rule.Raw)
+			return stats, fmt.Errorf("上游目标版本中未找到同步路径 %q", rule.Raw)
 		}
 	}
 
 	sort.Strings(skippedList)
 	for _, skipped := range skippedList {
-		fmt.Println(utils.FormatStatus("INFO", "跳过豁免路径: "+skipped))
+		fmt.Println(utils.FormatStatus("INFO", "跳过排除路径: "+skipped))
 	}
 
-	// 2. 扫描本地项目目录中命中 managed 且未命中 exclude 的文件，清理上游已删除的旧受管文件。
+	// 2. 扫描本地项目目录中命中 managed 且未命中 exclude 的文件，清理上游已删除的旧文件。
 	var dirsToPrune []string
 	err = filepath.WalkDir(absDstRoot, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -665,13 +665,13 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncrule
 			return err
 		}
 		if err := os.Remove(safeDst); err != nil {
-			return fmt.Errorf("清理旧受管文件 %q 失败: %w", repoRel, err)
+			return fmt.Errorf("清理旧同步文件 %q 失败: %w", repoRel, err)
 		}
 		stats.removed++
 		return nil
 	})
 	if err != nil {
-		return stats, fmt.Errorf("清理本地旧受管文件失败: %w", err)
+		return stats, fmt.Errorf("清理本地旧同步文件失败: %w", err)
 	}
 	if stats.removed > 0 {
 		sort.Slice(dirsToPrune, func(i, j int) bool { return len(dirsToPrune[i]) > len(dirsToPrune[j]) })
@@ -682,7 +682,7 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncrule
 		}
 	}
 
-	// 3. 按稳定顺序将上游受管文件安全写入本地项目目录。
+	// 3. 按稳定顺序将上游同步文件安全写入本地项目目录。
 	sortedPaths := make([]string, 0, len(upstreamFiles))
 	for repoRel := range upstreamFiles {
 		sortedPaths = append(sortedPaths, repoRel)

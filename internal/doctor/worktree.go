@@ -10,7 +10,7 @@ import (
 	"egaforge/studio/internal/syncrules"
 )
 
-// Worktree 只统计当前工程目录，受管文件按清单规则减去排除项。
+// Worktree 只统计当前工程目录，同步文件按清单规则减去排除项。
 type Worktree struct {
 	Branch  string   `json:"branch"`
 	Changed int      `json:"changed"`

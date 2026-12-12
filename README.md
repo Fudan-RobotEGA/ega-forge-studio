@@ -1,7 +1,7 @@
 # EGA-Forge Studio
 
 EGA-Forge 上位机工具集，包含跨平台命令行工具 **EGA-CLI**（`ega`）和 Windows 桌面端 **EGA-Studio**（`ega-studio`）。
-CLI 提供基于 `egaproject.toml` 的配置校验与代码生成、串口调试、变量读写、Bench 数据采集与分析、固件构建及受管路径同步；
+CLI 提供基于 `egaproject.toml` 的配置校验与代码生成、串口调试、变量读写、Bench 数据采集与分析、固件构建及框架文件同步；
 桌面端提供日志、实时曲线、变量、连接、配置和状态机编辑。
 
 ## 快速安装
@@ -56,12 +56,12 @@ ega firmware build bench            # 按 egaproject.toml 声明构建 Bench 目
 ega --help                          # 查看全部子命令
 ```
 
-同步固件仓库官方稳定版本的受管文件（依据 `egaproject.toml` 中的 `[sync]` 路径规则）：
+同步固件仓库官方稳定版本的框架文件（依据 `egaproject.toml` 中的 `[sync]` 路径规则）：
 
 ```powershell
-ega sync                            # 同步最新稳定版本到受管路径
+ega sync                            # 同步最新稳定版本到清单指定的同步路径
 ega sync v0.5.0                     # 同步指定版本
-ega sync --force                    # 忽略受管路径本地未提交修改，强制覆盖
+ega sync --force                    # 忽略同步路径下的本地未提交修改，强制覆盖
 ega migrate --dry-run               # 预览旧版工程（0.3.x / 0.4.x）迁移方案
 ega migrate                         # 迁移旧版工程到 egaproject.toml 结构并自动诊断验证
 ```

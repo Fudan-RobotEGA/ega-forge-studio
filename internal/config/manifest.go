@@ -62,7 +62,7 @@ type ForgeManifest struct {
 	Upstream string `toml:"upstream"`
 }
 
-// SyncManifest 描述 [sync] 段中的受管同步边界。
+// SyncManifest 描述 [sync] 段中的同步路径与排除范围。
 type SyncManifest struct {
 	Managed []string `toml:"managed"`
 	Exclude []string `toml:"exclude"`

@@ -82,7 +82,7 @@ func CheckGenerationPaths(cfg *Config) error {
 	return CheckScaffoldPaths(cfg)
 }
 
-// CheckGeneratedDir 检查目标的受管目录，防止自动清理源码、配置或工程外文件。
+// CheckGeneratedDir 检查目标的生成目录，防止自动清理源码、配置或工程外文件。
 func CheckGeneratedDir(m *Manifest, t TargetManifest) error {
 	dir := path.Clean(t.GeneratedDir)
 	if err := CheckProjectPath(m.Root, dir); err != nil {

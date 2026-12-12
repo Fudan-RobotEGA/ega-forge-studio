@@ -188,7 +188,7 @@ func TestSyncManagedPathsAndExclude(t *testing.T) {
 	}
 
 	if got := readTestFile(t, project, "_egadapter/core.hpp"); got != "// v0.2.0\n" {
-		t.Fatalf("受管文件未更新: %q", got)
+		t.Fatalf("同步文件未更新: %q", got)
 	}
 	if got := readTestFile(t, project, "_egadapter/new_driver.hpp"); got != "// new in v0.2.0\n" {
 		t.Fatalf("上游新增文件未同步: %q", got)
@@ -197,10 +197,10 @@ func TestSyncManagedPathsAndExclude(t *testing.T) {
 		t.Fatalf("上游已删除的旧文件应被清理")
 	}
 	if got := readTestFile(t, project, "CMakeLists.txt"); got != "# cmake v0.2.0\n" {
-		t.Fatalf("受管单文件未更新: %q", got)
+		t.Fatalf("同步单文件未更新: %q", got)
 	}
 	if got := readTestFile(t, project, "_egadapter/custom.hpp"); got != "// robot custom override\n" {
-		t.Fatalf("exclude 豁免文件不应被覆盖，实际: %q", got)
+		t.Fatalf("exclude 排除文件不应被覆盖，实际: %q", got)
 	}
 	if got := readTestFile(t, project, "app/main.cpp"); got != "// robot dirty business edit\n" {
 		t.Fatalf("业务目录不应被触碰，实际: %q", got)
@@ -227,17 +227,17 @@ func TestSyncBlocksDirtyManagedUnlessForced(t *testing.T) {
 	cmd.SetArgs([]string{"--yes"})
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), "_egadapter/core.hpp") {
-		t.Fatalf("受管文件脏改动应中止同步并列出路径，实际: %v", err)
+		t.Fatalf("同步文件脏改动应中止同步并列出路径，实际: %v", err)
 	}
 
 	// 加 --force 允许覆盖。
 	forced := NewSyncCommand(&utils.Options{Root: project})
 	forced.SetArgs([]string{"--yes", "--force"})
 	if err := forced.Execute(); err != nil {
-		t.Fatalf("--force 应覆盖受管文件，实际失败: %v", err)
+		t.Fatalf("--force 应覆盖同步文件，实际失败: %v", err)
 	}
 	if got := readTestFile(t, project, "_egadapter/core.hpp"); got != "// v0.2.0\n" {
-		t.Fatalf("--force 后受管文件未覆盖: %q", got)
+		t.Fatalf("--force 后同步文件未覆盖: %q", got)
 	}
 }
 
@@ -364,7 +364,7 @@ func TestSyncRuleGlobMatching(t *testing.T) {
 
 func TestSyncFromOutsideCwdWithRootFlag(t *testing.T) {
 	project, _ := newSyncFixture(t, config.ProjectTypeRobot, []string{"_egadapter/*.hpp"})
-	// 覆盖 exclude 规则仅豁免 custom.hpp，测试通配 exclude 与跨目录 --root。
+	// 覆盖 exclude 规则仅排除 custom.hpp，测试通配 exclude 与跨目录 --root。
 	writeTestFile(t, project, "egaproject.toml", strings.Replace(
 		readTestFile(t, project, "egaproject.toml"),
 		`exclude = ["_egadapter/*.hpp"]`,
@@ -473,7 +473,7 @@ func TestCopySyncFileSkipsUnchangedContent(t *testing.T) {
 func TestSyncUpdatesMinCLIAndManagedFromUpstream(t *testing.T) {
 	project, upstream := newSyncFixture(t, config.ProjectTypeRobot, nil)
 
-	// 在上游 v0.3.0 中新增受管目录 _hal/、抬高 min_cli 到 0.5.0，并写好上游 egaproject.toml。
+	// 在上游 v0.3.0 中新增同步目录 _hal/、抬高 min_cli 到 0.5.0，并写好上游 egaproject.toml。
 	writeSyncTestFile(t, upstream, "_hal/driver.hpp", "// hal v0.3.0\n")
 	writeSyncTestFile(t, upstream, config.ManifestFileName, `manifest_version = 1
 [project]
@@ -510,7 +510,7 @@ preset = "arm-release"
 		t.Fatalf("syncProject 失败: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(project, "_hal", "driver.hpp")); err != nil {
-		t.Fatalf("新增受管目录 _hal/ 未同步到本地: %v", err)
+		t.Fatalf("新增同步目录 _hal/ 未同步到本地: %v", err)
 	}
 	updated, err := config.LoadManifest(project)
 	if err != nil {
