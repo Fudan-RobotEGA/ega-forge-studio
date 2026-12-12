@@ -149,14 +149,10 @@ func FsmNames(root string) ([]string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+		name, ok := strings.CutSuffix(entry.Name(), FsmFileExtension)
+		if ok && entry.Type().IsRegular() && ValidFsmName(name) {
+			names = append(names, name)
 		}
-		name := entry.Name()
-		if !strings.HasSuffix(name, FsmFileExtension) {
-			continue
-		}
-		names = append(names, strings.TrimSuffix(name, FsmFileExtension))
 	}
 	sort.Strings(names)
 	return names, nil

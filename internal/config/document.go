@@ -29,6 +29,7 @@ var documentKeyLine = regexp.MustCompile(`^[A-Za-z0-9_.-]+:`)
 // 原样保留（0x200 这类十六进制写法不会被改写成 512），顶层项之间补回空行，
 // 行尾按原文件是 CRLF 还是 LF 还原。目标是「没改的字节一个都不动」。
 type Document struct {
+	manifest     *Manifest
 	root         string
 	path         string
 	target       string
@@ -77,6 +78,7 @@ func OpenDocumentFromManifest(manifest *Manifest, target string) (*Document, err
 	if err != nil {
 		return nil, err
 	}
+	doc.manifest = manifest
 	doc.variant = item.ResolvedVariant()
 	doc.generatedDir = filepath.Join(root, filepath.FromSlash(item.GeneratedDir))
 	return doc, nil
@@ -155,6 +157,7 @@ func (d *Document) Config() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsed.manifest = d.manifest
 	parsed.Variant = d.variant
 	parsed.GeneratedDir = d.generatedDir
 	return parsed, nil

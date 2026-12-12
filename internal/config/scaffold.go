@@ -109,8 +109,42 @@ func mainTemplate(root string) ([]byte, error) {
 	return contents, nil
 }
 
-// ScaffoldProject 补齐缺失的 app 模板文件，返回新建的文件路径。
+// ScaffoldProject 使用默认生成目录补齐缺失的 app 模板文件。
 func ScaffoldProject(root string) ([]string, error) {
+	return scaffoldProject(&Config{Root: root})
+}
+
+// generatedPrefix 返回由应用源文件引用本目标头文件时的路径前缀。
+func generatedPrefix(cfg *Config, source string) (string, error) {
+	dir := GeneratedDir(cfg)
+	if dir == filepath.Join(cfg.Root, "app", "generated") {
+		return "generated/", nil
+	}
+	rel, err := filepath.Rel(filepath.Dir(source), dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel) + "/", nil
+}
+
+var scaffoldInclude = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]*["<](?:app/)?generated/`)
+
+// 只改即将新建的文件。已有业务源码由用户维护。
+func writeScaffold(cfg *Config, file string, contents []byte) error {
+	prefix, err := generatedPrefix(cfg, file)
+	if err != nil {
+		return err
+	}
+	if prefix != "generated/" {
+		contents = scaffoldInclude.ReplaceAllFunc(contents, func(match []byte) []byte {
+			return []byte(string(match[:strings.IndexAny(string(match), `"<`)+1]) + prefix)
+		})
+	}
+	return os.WriteFile(file, contents, 0o644)
+}
+
+func scaffoldProject(cfg *Config) ([]string, error) {
+	root := cfg.Root
 	appDirectory := filepath.Join(root, "app")
 	for _, directory := range []string{"pipeline", "tasks"} {
 		if err := os.MkdirAll(filepath.Join(appDirectory, directory), 0o755); err != nil {
@@ -131,7 +165,7 @@ func ScaffoldProject(root string) ([]string, error) {
 		if exists {
 			continue
 		}
-		if err := os.WriteFile(target, file.contents, 0o644); err != nil {
+		if err := writeScaffold(cfg, target, file.contents); err != nil {
 			return nil, &ConfigError{Message: "写入 " + target + " 失败: " + err.Error()}
 		}
 		created = append(created, target)
@@ -147,7 +181,7 @@ func ScaffoldProject(root string) ([]string, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
-		if err := os.WriteFile(mainPath, contents, 0o644); err != nil {
+		if err := writeScaffold(cfg, mainPath, contents); err != nil {
 			return nil, &ConfigError{Message: "写入 " + mainPath + " 失败: " + err.Error()}
 		}
 		created = append(created, mainPath)

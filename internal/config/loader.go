@@ -58,6 +58,9 @@ func LoadFromManifest(manifest *Manifest, target string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := CheckProjectPath(manifest.Root, item.Config); err != nil {
+		return nil, err
+	}
 	filePath := filepath.Join(manifest.Root, filepath.FromSlash(item.Config))
 	source, err := os.ReadFile(filePath)
 	if err != nil {
@@ -67,6 +70,7 @@ func LoadFromManifest(manifest *Manifest, target string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.manifest = manifest
 	cfg.Variant = item.ResolvedVariant()
 	cfg.GeneratedDir = filepath.Join(manifest.Root, filepath.FromSlash(item.GeneratedDir))
 	return cfg, nil

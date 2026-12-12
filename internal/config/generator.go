@@ -56,6 +56,9 @@ func GenerateWithCleanup(config *Config, scaffold bool, approved []string) (Gene
 }
 
 func generate(config *Config, scaffold bool, allowed map[string]bool) (GenerateResult, error) {
+	if err := CheckGenerationPaths(config); err != nil {
+		return GenerateResult{}, err
+	}
 	if problems := Validate(config); len(problems) > 0 {
 		return GenerateResult{}, validationError(problems)
 	}
@@ -78,7 +81,7 @@ func generate(config *Config, scaffold bool, allowed map[string]bool) (GenerateR
 	}
 	scaffolded := make([]string, 0, 4)
 	if scaffold && !config.IsBench() {
-		created, err := ScaffoldProject(config.Root)
+		created, err := scaffoldProject(config)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -179,6 +182,9 @@ func staleGeneratedFiles(config *Config, expected []GeneratedFile) ([]string, er
 // 除了「该有的文件对不对」，还检查「不该有的文件是不是还在」：手改 YAML 删掉
 // 引用之后，生成目录里会留下上一版的头文件，它照样会进固件编译。
 func CheckGenerated(config *Config) (GeneratedCheckResult, error) {
+	if err := CheckGenerationPaths(config); err != nil {
+		return GeneratedCheckResult{}, err
+	}
 	if problems := Validate(config); len(problems) > 0 {
 		return GeneratedCheckResult{}, validationError(problems)
 	}

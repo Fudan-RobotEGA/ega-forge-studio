@@ -392,6 +392,9 @@ func Validate(config *Config) []Error {
 // fsmNamePattern 匹配状态机名字：它同时是文件名、命名空间名与头文件名。
 var fsmNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
+// ValidFsmName 校验文件名格式；保留名 robots 可由编辑器列出并移除旧引用。
+func ValidFsmName(name string) bool { return fsmNamePattern.MatchString(name) }
+
 // checkFsm 校验目标显式引用的状态机：名字合法、文件存在、图能解析。
 //
 // 应用侧的接线不在这里查：它是配置与固件之间的一致性，不是配置本身对不对。
@@ -405,6 +408,10 @@ func checkFsm(errors *[]Error, config *Config) {
 		add(errors, "fsm", "必须是列表")
 		return
 	}
+	if config.IsBench() && len(items) > 0 {
+		add(errors, "fsm", "仅竞赛目标可引用状态机")
+		return
+	}
 	seen := map[string]bool{}
 	for _, item := range items {
 		name, ok := asString(item)
@@ -412,7 +419,7 @@ func checkFsm(errors *[]Error, config *Config) {
 			add(errors, "fsm", "列表元素必须是状态机名字")
 			continue
 		}
-		if !fsmNamePattern.MatchString(name) {
+		if !ValidFsmName(name) {
 			add(errors, "fsm."+name, "名字只能是小写字母、数字和下划线，且以字母开头")
 			continue
 		}
@@ -425,6 +432,10 @@ func checkFsm(errors *[]Error, config *Config) {
 			continue
 		}
 		seen[name] = true
+		if err := CheckProjectPath(config.Root, "config/fsm/"+name+FsmFileExtension); err != nil {
+			add(errors, "fsm."+name, err.Error())
+			continue
+		}
 		path := FsmFilePath(config.Root, name)
 		if _, statErr := os.Stat(path); statErr != nil {
 			add(errors, "fsm."+name, "状态机文件不存在: "+

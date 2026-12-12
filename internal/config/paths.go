@@ -52,6 +52,36 @@ func CheckConfigFile(root, file string) error {
 	return f.Close()
 }
 
+func outputTarget(cfg *Config) (TargetManifest, error) {
+	dir, err := filepath.Rel(cfg.Root, GeneratedDir(cfg))
+	return TargetManifest{GeneratedDir: filepath.ToSlash(dir), Variant: cfg.ResolvedVariant()}, err
+}
+
+// CheckTargetIncludes 检查应用源码是否仍引用其他生成目录。
+func CheckTargetIncludes(cfg *Config) error {
+	item, err := outputTarget(cfg)
+	if err != nil {
+		return err
+	}
+	return CheckGeneratedIncludes(cfg.Root, item)
+}
+
+// CheckGenerationPaths 对实际写入目录做检查，包含清单中其他目标的配置文件。
+func CheckGenerationPaths(cfg *Config) error {
+	item, err := outputTarget(cfg)
+	if err != nil {
+		return err
+	}
+	m := cfg.manifest
+	if m == nil {
+		m = &Manifest{Root: cfg.Root}
+	}
+	if err := CheckGeneratedDir(m, item); err != nil {
+		return fmt.Errorf("generated_dir %s：%w", item.GeneratedDir, err)
+	}
+	return CheckScaffoldPaths(cfg)
+}
+
 // CheckGeneratedDir 检查目标的受管目录，防止自动清理源码、配置或工程外文件。
 func CheckGeneratedDir(m *Manifest, t TargetManifest) error {
 	dir := path.Clean(t.GeneratedDir)
@@ -102,6 +132,9 @@ func CheckScaffoldPaths(cfg *Config) error {
 	}
 	files := append(ScaffoldPaths(), "app/"+mainTemplateName)
 	for _, name := range cfg.FsmNames() {
+		if !ValidFsmName(name) {
+			continue
+		}
 		files = append(files, "config/fsm/"+name+FsmFileExtension, "app/fsm/"+name+"_actions.hpp", "app/fsm/"+name+"_actions.cpp")
 	}
 	for _, file := range files {
@@ -121,6 +154,7 @@ func CheckGeneratedIncludes(root string, t TargetManifest) error {
 	if path.Clean(t.GeneratedDir) == base+"/generated" {
 		return nil
 	}
+	output := filepath.Join(root, filepath.FromSlash(t.GeneratedDir))
 	dirs := []string{"_egadapter", base}
 	if base == "bench" {
 		dirs = append(dirs, "_bench")
@@ -139,7 +173,7 @@ func CheckGeneratedIncludes(root string, t TargetManifest) error {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() && entry.Name() == "generated" {
+			if entry.IsDir() && (entry.Name() == "generated" || filepath.Clean(file) == output) {
 				return filepath.SkipDir
 			}
 			if !entry.Type().IsRegular() {
@@ -151,7 +185,7 @@ func CheckGeneratedIncludes(root string, t TargetManifest) error {
 				if err != nil {
 					return err
 				}
-				if match := include.FindSubmatch(data); match != nil {
+				if match := include.FindStringSubmatch(CppSource(string(data))); match != nil {
 					rel, relErr := filepath.Rel(root, file)
 					if relErr != nil {
 						rel = file

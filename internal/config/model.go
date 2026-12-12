@@ -14,6 +14,7 @@ type Config struct {
 	Variant      string
 	GeneratedDir string
 	Values       *Map
+	manifest     *Manifest // 生成前核对所有目标的配置路径，沿用加载时的清单快照。
 }
 
 // ResolvedVariant 返回规范化的固件变体名称，未设置时默认返回 competition。

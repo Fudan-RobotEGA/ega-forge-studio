@@ -1,79 +1,134 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// CheckFsmWiring 校验配置与固件接线对不对得上。
-//
-// 引用了状态机就得有那三行：聚合头的 include、成员宏、推进调用。少了哪一行，
-// 状态机就静静待着不跑——固件照编照跑，看起来一切正常。
-//
-// 一个状态机都不剩时接线留着不碍事：聚合头永远生成，成员宏展开为空、
-// step() 是空转，三行还是那三行。
-//
-// 它不进 Validate：生成器要先跑才补得出接线，混在一起会把自己堵死。
-func CheckFsmWiring(config *Config) []Error {
-	problems := CheckFsmSourceWiring(config)
-	// Bench 固件不参与状态机，接线只属于竞赛固件。
-	if config.IsBench() {
-		return problems
-	}
-	if len(config.FsmNames()) == 0 {
-		return problems
-	}
-	for _, name := range config.FsmNames() {
-		if _, statErr := os.Stat(FsmActionsPath(config.Root, name)); statErr != nil {
-			problems = append(problems, Error{
-				Path: "fsm." + name,
-				Message: "动作类骨架不存在: " +
-					filepath.ToSlash(filepath.Join("app", FsmDirectory, name+"_actions.hpp")),
-			})
+// 识别注释时跳过字符串和字符常量。保留行数，便于在原文中定位插入点。
+var cppToken = regexp.MustCompile(`(?s)"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*.*?(?:\*/|$)`)
+
+func stripCpp(text string, keepStrings bool) string {
+	return cppToken.ReplaceAllStringFunc(text, func(token string) string {
+		if keepStrings && token[0] != '/' {
+			return token
 		}
-	}
-	return problems
+		return " " + strings.Repeat("\n", strings.Count(token, "\n"))
+	})
 }
 
-// CheckFsmSourceWiring 只查应用源文件里的那三行。
-//
-// 生成器用它当闸门：接线还没补上就别生成。动作类骨架不归它管——骨架正是
-// 生成器自己要补的东西，先查它会把自己堵死。
-func CheckFsmSourceWiring(config *Config) []Error {
-	problems := make([]Error, 0, 4)
-	// Bench 固件不参与状态机，接线只属于竞赛固件。
-	if config.IsBench() {
-		return problems
+// CppSource 去掉 C/C++ 注释，保留 include 文件名。
+func CppSource(text string) string { return stripCpp(text, true) }
+
+// FsmInclude 与新建 robot.hpp 的引用使用同一相对路径。
+func FsmInclude(cfg *Config) (string, error) {
+	prefix, err := generatedPrefix(cfg, filepath.Join(cfg.Root, FsmRobotHeader))
+	if err != nil {
+		return "", err
 	}
-	names := config.FsmNames()
-	if len(names) == 0 {
-		return problems
+	return `#include "` + prefix + `fsm_robots_generated.hpp"`, nil
+}
+
+var (
+	fsmIncludeLine   = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]*["<]([^">\r\n]+)[">][ \t\r]*$`)
+	fsmMember        = regexp.MustCompile(`\bEGA_ROBOT_FSM_MEMBERS\b`)
+	fsmCall          = regexp.MustCompile(`\bfsm\s*::\s*step\s*\(`)
+	fsmCanonicalCall = regexp.MustCompile(`\bega\s*::\s*generated\s*::\s*fsm\s*::\s*step\s*\(\s*robot\s*,\s*context\s*,\s*context\s*\.\s*cycle\s*\.\s*dt\s*\)\s*;`)
+)
+
+// InspectFsmRobot 同时供 CLI 检查和 Studio 补线使用。若已有其他目标的聚合头，
+// 要求用户手工切换，避免把两个同名宏引入同一编译单元。
+func InspectFsmRobot(text, include string) (hasInclude, hasMembers bool, err error) {
+	for _, match := range fsmIncludeLine.FindAllStringSubmatch(CppSource(text), -1) {
+		file := match[1]
+		if filepath.Base(file) != "fsm_robots_generated.hpp" {
+			continue
+		}
+		if hasInclude || `#include "`+filepath.ToSlash(filepath.Clean(file))+`"` != include {
+			return false, false, fmt.Errorf("%s 的状态机聚合头重复或路径不符，请核对 %s", FsmRobotHeader, include)
+		}
+		hasInclude = true
 	}
-	robotSource, robotErr := os.ReadFile(filepath.Join(config.Root, filepath.FromSlash(FsmRobotHeader)))
-	updateSource, updateErr := os.ReadFile(filepath.Join(config.Root, filepath.FromSlash(FsmUpdateSource)))
-	// 应用文件还不存在时没什么可查：脚手架会先生成它们。
-	if robotErr != nil {
-		return problems
+	members := fsmMember.FindAllStringIndex(stripCpp(text, false), 2)
+	if len(members) > 1 {
+		return false, false, fmt.Errorf("%s 存在重复的 %s", FsmRobotHeader, FsmMembersMacro)
 	}
-	if !strings.Contains(string(robotSource), FsmRobotsInclude) {
-		problems = append(problems, Error{
-			Path:    "fsm",
-			Message: FsmRobotHeader + " 里没有 " + FsmRobotsInclude + "，状态机不会被推进；加这一行",
-		})
+	return hasInclude, len(members) == 1, nil
+}
+
+// InspectFsmStep 对注释、换行和空白不敏感。若已有非标准调用，禁止再插入一次。
+func InspectFsmStep(text string) (bool, error) {
+	code := stripCpp(text, false)
+	switch len(fsmCall.FindAllStringIndex(code, 2)) {
+	case 0:
+		return false, nil
+	case 1:
+		if fsmCanonicalCall.MatchString(code) {
+			return true, nil
+		}
 	}
-	if !strings.Contains(string(robotSource), FsmMembersMacro) {
-		problems = append(problems, Error{
-			Path:    "fsm",
-			Message: FsmRobotHeader + " 里没有 " + FsmMembersMacro + "，状态机没有成员；加这一行",
-		})
+	return false, fmt.Errorf("%s 已有重复或非标准的状态机推进调用，请手工核对 %s", FsmUpdateSource, FsmStepCall)
+}
+
+// CheckFsmSourceWiring 用于生成前检查，尚不存在的应用文件由脚手架补齐。
+func CheckFsmSourceWiring(cfg *Config) []Error { return checkWiring(cfg, false) }
+
+// CheckFsmWiring 用于验收磁盘上的完整接线，包括应用源文件及动作骨架。
+func CheckFsmWiring(cfg *Config) []Error { return checkWiring(cfg, true) }
+
+func checkWiring(cfg *Config, complete bool) []Error {
+	if cfg.IsBench() || len(cfg.FsmNames()) == 0 {
+		return nil
 	}
-	if updateErr == nil && !strings.Contains(string(updateSource), FsmStepCall) {
-		problems = append(problems, Error{
-			Path: "fsm",
-			Message: FsmUpdateSource + " 里没有状态机推进调用，状态机不会被推进；加一行 " +
-				FsmStepCall,
-		})
+	var problems []Error
+	read := func(file string) (string, bool) {
+		if err := CheckProjectPath(cfg.Root, file); err != nil {
+			add(&problems, "fsm", err.Error())
+			return "", false
+		}
+		data, err := os.ReadFile(filepath.Join(cfg.Root, file))
+		if err != nil && (complete || !os.IsNotExist(err)) {
+			add(&problems, "fsm", "读取 "+file+" 失败："+err.Error())
+		}
+		return string(data), err == nil
+	}
+	if robot, ok := read(FsmRobotHeader); ok {
+		include, err := FsmInclude(cfg)
+		if err != nil {
+			add(&problems, "fsm", err.Error())
+		} else if header, members, err := InspectFsmRobot(robot, include); err != nil {
+			add(&problems, "fsm", err.Error())
+		} else {
+			if !header {
+				add(&problems, "fsm", FsmRobotHeader+" 缺少 "+include)
+			}
+			if !members {
+				add(&problems, "fsm", FsmRobotHeader+" 缺少 "+FsmMembersMacro)
+			}
+		}
+	}
+	if update, ok := read(FsmUpdateSource); ok {
+		if present, err := InspectFsmStep(update); err != nil {
+			add(&problems, "fsm", err.Error())
+		} else if !present {
+			add(&problems, "fsm", FsmUpdateSource+" 缺少 "+FsmStepCall)
+		}
+	}
+	if complete {
+		for _, name := range cfg.FsmNames() {
+			if !ValidFsmName(name) {
+				continue
+			}
+			file := "app/fsm/" + name + "_actions.hpp"
+			if err := CheckProjectPath(cfg.Root, file); err != nil {
+				add(&problems, "fsm."+name, err.Error())
+			} else if info, err := os.Stat(FsmActionsPath(cfg.Root, name)); err != nil || !info.Mode().IsRegular() {
+				add(&problems, "fsm."+name, "动作类骨架不存在: "+file)
+			}
+		}
 	}
 	return problems
 }

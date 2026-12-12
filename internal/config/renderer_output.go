@@ -43,6 +43,15 @@ var imuMountXAxisValues = map[string]int64{"forward": 0, "left": 1, "backward": 
 
 var imuMountZAxisValues = map[string]int64{"up": 0, "down": 1}
 
+// 默认工程保持发布版头文件不变。自定义输出目录内的头文件直接引用同目录文件，
+// 避免编译器从 app/generated 读到另一目标的产物。
+func generatedSibling(cfg *Config, name string) string {
+	if GeneratedDir(cfg) == filepath.Join(cfg.Root, "app", "generated") {
+		name = "generated/" + name
+	}
+	return `#include "` + name + `"`
+}
+
 func RenderDeviceConfig(config *Config) string {
 	tag := "ega"
 	if config.IsBench() {
@@ -81,7 +90,6 @@ func RenderDeviceConfig(config *Config) string {
 		seenIncludes[include] = struct{}{}
 		includes = append(includes, include)
 	}
-	protocolInclude := `#include "generated/device_protocol_generated.hpp"`
 
 	output := &lines{}
 	output.push(
@@ -92,7 +100,7 @@ func RenderDeviceConfig(config *Config) string {
 	output.push(includes...)
 	// Bench 目标只实例化电机，不携带协议设备，因此不生成协议头文件。
 	if hasProtocol && !config.IsBench() {
-		output.push(protocolInclude)
+		output.push(generatedSibling(config, "device_protocol_generated.hpp"))
 	}
 	output.push("", "namespace ega::generated::"+namespace+" {")
 
@@ -754,7 +762,7 @@ func RenderRobotStartup(config *Config) string {
 		`#include "comm/comm.hpp"`,
 		`#include "debug/buzzer.hpp"`,
 		`#include "debug/debug.hpp"`,
-		`#include "generated/var_table_generated.hpp"`,
+		generatedSibling(config, "var_table_generated.hpp"),
 		`#include "robot.hpp"`,
 		"",
 		"namespace ega::generated::robot_startup {",

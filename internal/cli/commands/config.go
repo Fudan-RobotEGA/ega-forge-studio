@@ -64,7 +64,11 @@ func runConfigCheck(settings *utils.Options, target string) error {
 		return err
 	}
 	problems := config.Validate(loaded)
-	// 接线是配置与固件之间的一致性，单独查：Validate 里不放，否则生成器会被自己堵死。
+	if err := config.CheckGenerationPaths(loaded); err != nil {
+		problems = append(problems, config.Error{Path: "generated_dir", Message: err.Error()})
+	} else if err := config.CheckTargetIncludes(loaded); err != nil {
+		problems = append(problems, config.Error{Path: "generated_dir", Message: err.Error()})
+	}
 	problems = append(problems, config.CheckFsmWiring(loaded)...)
 	if settings.Format != "human" {
 		return errors.New("Go 版当前仅支持 --format human；json 输出会随 GUI 层补齐")
@@ -117,6 +121,9 @@ func newConfigGenerateCommand(settings *utils.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := config.CheckTargetIncludes(loaded); err != nil {
+				return err
+			}
 			if check {
 				return runConfigGenerateCheck(loaded)
 			}
@@ -134,6 +141,9 @@ func newConfigGenerateCommand(settings *utils.Options) *cobra.Command {
 			result, err := config.Generate(loaded, true)
 			if err != nil {
 				return err
+			}
+			if problems := config.CheckFsmWiring(loaded); len(problems) > 0 {
+				return problems[0]
 			}
 			generated := append(result.Files, result.Scaffolded...)
 			removed := result.Removed
