@@ -89,8 +89,16 @@ func FormatStatus(status, message string) string {
 		code = 33
 	case "ERROR":
 		code = 31
+	case "SKIP":
+		code = 90
 	}
 	return color(code, "["+status+"]") + " " + message
+}
+
+// FormatCheck 对齐诊断列表的状态、名称和结果，颜色控制符不计入显示宽度。
+func FormatCheck(status, name, result string) string {
+	padding := strings.Repeat(" ", max(0, 6-displayWidth(status)))
+	return FormatStatus(status, padding+padRight(name, 18)+"  "+result)
 }
 
 // FormatVariableType 把类型编码转成可读名称。

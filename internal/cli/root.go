@@ -14,9 +14,15 @@ import (
 
 // Execute 运行 CLI，version 为构建版本，返回进程退出码。
 func Execute(version string) int {
-	utils.CleanupOldExecutable()
 	settings := &utils.Options{}
-	executed, err := newRootCommand(settings, version).ExecuteC()
+	root := newRootCommand(settings, version)
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		// doctor 及其 PATH 版本探测保持只读。
+		if cmd.Name() != "doctor" && cmd.Name() != "version" {
+			utils.CleanupOldExecutable()
+		}
+	}
+	executed, err := root.ExecuteC()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, utils.FormatStatus("ERROR", err.Error()))
 		return 1
@@ -36,7 +42,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "sync", "update", "help", "completion":
+		case "sync", "update", "help", "completion", "doctor":
 			return
 		}
 	}

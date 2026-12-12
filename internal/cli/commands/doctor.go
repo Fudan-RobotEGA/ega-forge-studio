@@ -1,110 +1,159 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"egaforge/studio/internal/cli/utils"
+	"egaforge/studio/internal/doctor"
 )
+
+type doctorSummary struct {
+	Errors   int `json:"errors"`
+	Warnings int `json:"warnings"`
+	Skipped  int `json:"skipped"`
+}
 
 type doctorJSONReport struct {
 	ProjectRoot string `json:"projectRoot,omitempty"`
-	utils.ToolchainReport
+	*utils.ToolchainReport
+	CLI     *doctor.Check  `json:"cli,omitempty"`
+	Project *doctor.Report `json:"project,omitempty"`
+	Summary doctorSummary  `json:"summary"`
 }
 
-// NewDoctorCommand 创建本机工具链依赖检查命令。
+func (r *doctorJSONReport) summarize() {
+	var s doctorSummary
+	count := func(status doctor.Status) {
+		switch status {
+		case doctor.Error:
+			s.Errors++
+		case doctor.Warn:
+			s.Warnings++
+		case doctor.Skip:
+			s.Skipped++
+		}
+	}
+	if r.ToolchainReport != nil {
+		for _, item := range r.Tools {
+			if item.State != utils.ToolStateOK {
+				if item.Required {
+					s.Errors++
+				} else {
+					s.Warnings++
+				}
+			}
+		}
+		if r.CLI != nil {
+			count(r.CLI.Status)
+		}
+	}
+	if r.Project != nil {
+		r.ProjectRoot = r.Project.Root
+		for _, item := range r.Project.Checks {
+			count(item.Status)
+		}
+	}
+	r.Summary = s
+}
+
+// NewDoctorCommand 只读检查本机开发环境和 Forge 工程。
 func NewDoctorCommand(settings *utils.Options) *cobra.Command {
-	var strict bool
+	var strict, envOnly, projectOnly, all, verbose bool
 	command := &cobra.Command{
 		Use:   "doctor",
-		Short: "检查本机固件构建、烧录与同步工具链是否可用",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			root, _ := utils.ProjectRoot(settings)
-			report := utils.InspectToolchain()
-
-			if strings.EqualFold(settings.Format, "json") {
-				payload, err := json.MarshalIndent(doctorJSONReport{
-					ProjectRoot:     root,
-					ToolchainReport: report,
-				}, "", "  ")
-				if err != nil {
+		Short: "离线检查本机工具链、工程清单、构建目标与代码一致性",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			format := strings.ToLower(settings.Format)
+			if format != "" && format != "human" && format != "json" {
+				return errors.New("doctor 支持 --format human 或 json")
+			}
+			if envOnly && (projectOnly || all || settings.Target != "") {
+				return errors.New("--env-only 与 --project-only、--target、--all-targets 互斥")
+			}
+			if all && settings.Target != "" {
+				return errors.New("--target 与 --all-targets 互斥")
+			}
+			var report doctorJSONReport
+			if !projectOnly {
+				tools := utils.InspectToolchain()
+				report.ToolchainReport = &tools
+				report.CLI = inspectCLIPath(settings.CLIVersion)
+				if report.CLI.Status == doctor.Error {
+					tools.BuildReady = false
+				}
+			}
+			if !envOnly {
+				root := strings.TrimSpace(settings.Root)
+				if root == "" {
+					root = strings.TrimSpace(os.Getenv("EGA_ROOT"))
+				}
+				report.Project = doctor.Inspect(doctor.Options{
+					Root: root, CLIVersion: settings.CLIVersion, Target: settings.Target,
+					AllTargets: all, Required: projectOnly,
+				})
+			}
+			report.summarize()
+			if format == "json" {
+				encoder := json.NewEncoder(cmd.OutOrStdout())
+				encoder.SetIndent("", "  ")
+				if err := encoder.Encode(report); err != nil {
 					return err
 				}
-				fmt.Println(string(payload))
 			} else {
-				printDoctorHumanReport(root, report)
+				printDoctorHumanReport(cmd.OutOrStdout(), report, envOnly, verbose)
 			}
-
-			if strict && !report.BuildReady {
-				return fmt.Errorf("固件构建必需工具未就绪")
+			if strict && report.Summary.Errors > 0 {
+				return fmt.Errorf("诊断发现 %d 个错误", report.Summary.Errors)
 			}
 			return nil
 		},
 	}
-	command.Flags().BoolVar(&strict, "strict", false, "构建必需工具缺失或版本过低时返回非零退出码")
+	command.Flags().BoolVar(&verbose, "verbose", false, "展开工具路径、生成文件、CubeMX 配置和战队同步范围（仅影响文本输出）")
+	command.Flags().BoolVar(&strict, "strict", false, "存在工程错误或构建必需工具不可用时返回非零退出码")
+	command.Flags().BoolVar(&envOnly, "env-only", false, "只检查本机开发环境")
+	command.Flags().BoolVar(&projectOnly, "project-only", false, "只检查工程，找不到工程时报告错误")
+	command.Flags().BoolVar(&all, "all-targets", false, "核对所有构建目标的 YAML 配置与代码（通常只核对默认目标或 --target 指定的目标）")
 	return command
 }
 
-func printDoctorHumanReport(root string, report utils.ToolchainReport) {
-	status := "OK"
-	summary := "工具链依赖检查通过"
-	switch {
-	case !report.BuildReady:
-		status = "WARN"
-		summary = "缺少固件构建必需工具或版本过低"
-	case !report.FlashReady || !report.SyncReady:
-		status = "OK"
-		summary = "固件构建工具已就绪（部分可选工具未安装）"
+// CMake 通过 PATH 找到的 ega 可能与用户直接启动的可执行文件不同。
+func inspectCLIPath(version string) *doctor.Check {
+	check := &doctor.Check{Group: "environment", ID: "cli.path", Status: doctor.OK}
+	path, err := exec.LookPath("ega")
+	if err != nil {
+		check.Status, check.Message, check.Hint = doctor.Error, "PATH 中找不到 ega，CMake 将无法调用 CLI", "将 ega 所在目录加入 PATH"
+		return check
 	}
-
-	fmt.Println(utils.FormatStatus(status, summary))
-	if root != "" {
-		fmt.Println("项目：" + root)
+	check.Path, check.Message = path, "ega "+version
+	current, _ := os.Executable()
+	a, errA := os.Stat(current)
+	b, errB := os.Stat(path)
+	if errA == nil && errB == nil && os.SameFile(a, b) {
+		return check
 	}
-
-	rows := make([][]string, 0, len(report.Tools))
-	for _, item := range report.Tools {
-		rows = append(rows, []string{
-			item.Name,
-			utils.ToolCategoryLabel(item.Category),
-			doctorToolStateLabel(item),
-			doctorToolVersionLabel(item),
-			item.Path,
-		})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Env = append(os.Environ(), "EGA_NO_UPDATE_CHECK=1")
+	out, err := cmd.Output()
+	fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(string(out)), "EGA Forge Host CLI "))
+	if err != nil || len(fields) == 0 {
+		check.Status, check.Message = doctor.Error, "无法运行 PATH 中的 ega version"
+	} else if strings.TrimPrefix(fields[0], "v") != strings.TrimPrefix(version, "v") {
+		check.Status, check.Message = doctor.Warn, fmt.Sprintf("PATH 中的 ega 版本 %s 与当前版本 %s 不一致", fields[0], version)
 	}
-	fmt.Println(utils.FormatTable([]string{"命令", "分组", "状态", "版本", "路径"}, rows))
-
-	if len(report.InstallHints) > 0 {
-		fmt.Println("\n安装建议：")
-		for _, hint := range report.InstallHints {
-			fmt.Println("  " + hint.Scope + "：")
-			for _, cmd := range hint.Commands {
-				fmt.Println("    " + cmd)
-			}
-		}
+	if check.Status != doctor.OK {
+		check.Hint = "检查 PATH 中的 ega 安装路径和优先级"
 	}
-}
-
-func doctorToolStateLabel(item utils.ToolCheck) string {
-	switch item.State {
-	case utils.ToolStateOK:
-		return "可用"
-	case utils.ToolStateOutdated:
-		return fmt.Sprintf("版本过低（需 >= %s）", item.MinVersion)
-	default:
-		if item.Required {
-			return "缺失"
-		}
-		return "未安装（可选）"
-	}
-}
-
-func doctorToolVersionLabel(item utils.ToolCheck) string {
-	if item.Version != "" {
-		return item.Version
-	}
-	return "-"
+	return check
 }

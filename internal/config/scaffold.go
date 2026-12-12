@@ -54,6 +54,15 @@ func mustLoadScaffoldFiles() []scaffoldFile {
 	return files
 }
 
+// ScaffoldPaths 返回竞赛脚手架会补齐的相对路径，供只读诊断使用。
+func ScaffoldPaths() []string {
+	paths := []string{"app/main.cpp"}
+	for _, file := range scaffoldFiles {
+		paths = append(paths, path.Join("app", file.path))
+	}
+	return paths
+}
+
 // ScaffoldProject 补齐缺失的 app 模板文件，返回新建的文件路径。
 func ScaffoldProject(root string) ([]string, error) {
 	appDirectory := filepath.Join(root, "app")

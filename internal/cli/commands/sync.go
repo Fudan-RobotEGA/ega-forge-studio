@@ -27,6 +27,7 @@ import (
 
 	"egaforge/studio/internal/cli/utils"
 	"egaforge/studio/internal/config"
+	"egaforge/studio/internal/syncrules"
 )
 
 const (
@@ -447,112 +448,17 @@ func fetchUpstreamTagToTemp(url, tag string) (string, error) {
 	return tempDir, nil
 }
 
-// syncRule 是一条锚定项目根目录的类 .gitignore 路径匹配规则。
-// 支持：
-//   - "dir/"         匹配 dir 下任意层级的文件
-//   - "a/b.txt"      精确匹配项目根下的 a/b.txt
-//   - "*", "?", "[]" 单层路径段通配（不跨 '/'）
-//   - "**"           跨零层或多层目录通配
-type syncRule struct {
-	raw     string
-	hasGlob bool
-	regex   *regexp.Regexp
+func compileSyncRules(rawRules []string) ([]syncrules.Rule, error) {
+	return syncrules.Compile(rawRules)
 }
 
-func compileSyncRules(rawRules []string) ([]syncRule, error) {
-	rules := make([]syncRule, 0, len(rawRules))
-	for _, raw := range rawRules {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		if strings.Contains(trimmed, "\\") {
-			return nil, fmt.Errorf("规则 %q 必须使用 POSIX 正斜杠 '/'", raw)
-		}
-		if strings.HasPrefix(trimmed, "/") || filepath.IsAbs(trimmed) || (len(trimmed) >= 2 && trimmed[1] == ':') {
-			return nil, fmt.Errorf("规则 %q 必须是相对项目根目录的路径", raw)
-		}
-		dirOnly := strings.HasSuffix(trimmed, "/")
-		cleaned := path.Clean(strings.TrimSuffix(trimmed, "/"))
-		if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-			return nil, fmt.Errorf("规则 %q 不能指向项目根目录之外", raw)
-		}
-		if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
-			return nil, fmt.Errorf("规则 %q 不能包含 .git 目录", raw)
-		}
-		pattern := cleaned
-		if dirOnly {
-			pattern = cleaned + "/**"
-		}
-		re, err := globPatternToRegexp(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("规则 %q 语法无效: %w", raw, err)
-		}
-		rules = append(rules, syncRule{
-			raw:     trimmed,
-			hasGlob: strings.ContainsAny(cleaned, "*?["),
-			regex:   re,
-		})
-	}
-	return rules, nil
-}
-
-// globPatternToRegexp 将锚定项目根目录的 POSIX glob 模式编译为正则表达式。
-func globPatternToRegexp(pattern string) (*regexp.Regexp, error) {
-	var builder strings.Builder
-	builder.WriteString("^")
-	for i := 0; i < len(pattern); i++ {
-		ch := pattern[i]
-		switch ch {
-		case '*':
-			if i+1 < len(pattern) && pattern[i+1] == '*' {
-				// 消费所有连续 '*'
-				for i+1 < len(pattern) && pattern[i+1] == '*' {
-					i++
-				}
-				if i+1 < len(pattern) && pattern[i+1] == '/' {
-					// "**/" 匹配零层或多层目录
-					i++
-					builder.WriteString("(?:.*/)?")
-				} else {
-					// 末尾或非斜杠后的 "**" 匹配任意字符
-					builder.WriteString(".*")
-				}
-			} else {
-				builder.WriteString("[^/]*")
-			}
-		case '?':
-			builder.WriteString("[^/]")
-		case '[':
-			end := strings.IndexByte(pattern[i+1:], ']')
-			if end < 0 {
-				return nil, fmt.Errorf("字符类 '[' 未闭合")
-			}
-			classBody := pattern[i+1 : i+1+end]
-			if strings.HasPrefix(classBody, "!") {
-				classBody = "^" + classBody[1:]
-			}
-			builder.WriteString("[" + classBody + "]")
-			i += end + 1
-		default:
-			builder.WriteString(regexp.QuoteMeta(string(ch)))
-		}
-	}
-	builder.WriteString("$")
-	return regexp.Compile(builder.String())
-}
-
-func (r syncRule) matches(repoRel string) bool {
-	return r.regex.MatchString(repoRel)
-}
-
-func matchesSyncRules(repoRel string, rules []syncRule) bool {
+func matchesSyncRules(repoRel string, rules []syncrules.Rule) bool {
 	normalized := normalizeSyncRelPath(repoRel)
 	if normalized == "" {
 		return false
 	}
 	for _, rule := range rules {
-		if rule.matches(normalized) {
+		if rule.Matches(normalized) {
 			return true
 		}
 	}
@@ -561,7 +467,7 @@ func matchesSyncRules(repoRel string, rules []syncRule) bool {
 
 // dirtyManagedFiles 返回本地 Git 工作区中位于 managed 内但不在 exclude 中的未提交变更路径。
 // 所有路径均严格相对项目根 absRoot 解析（显式传入 --show-toplevel 校验，不依赖 CWD）。
-func dirtyManagedFiles(absRoot string, managed, exclude []syncRule) ([]string, error) {
+func dirtyManagedFiles(absRoot string, managed, exclude []syncrules.Rule) ([]string, error) {
 	check, err := gitCapture(absRoot, updateGitTimeout, nil, "rev-parse", "--show-toplevel")
 	if err != nil || check.code != 0 {
 		return nil, nil
@@ -626,7 +532,7 @@ type syncStats struct {
 }
 
 // applyManagedSync 严格在 absDstRoot 范围内按 managed/exclude 规则镜像同步上游文件。
-func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncRule) (syncStats, error) {
+func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncrules.Rule) (syncStats, error) {
 	var stats syncStats
 
 	// 1. 扫描上游目标版本的所有普通文件（跳过 .git 与符号链接），并记录每条显式规则是否命中。
@@ -663,7 +569,7 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncRule
 		}
 		matched := false
 		for i, rule := range managed {
-			if rule.matches(repoRel) {
+			if rule.Matches(repoRel) {
 				matched = true
 				ruleHits[i]++
 			}
@@ -689,12 +595,12 @@ func applyManagedSync(absDstRoot, absSrcRoot string, managed, exclude []syncRule
 
 	// 对不含通配符的显式路径规则，如果上游一个文件都没命中且未被 exclude 豁免，给出明确错误避免静默拼写错误。
 	for i, rule := range managed {
-		if ruleHits[i] == 0 && !rule.hasGlob {
-			base := strings.TrimSuffix(rule.raw, "/")
+		if ruleHits[i] == 0 && !rule.HasGlob {
+			base := strings.TrimSuffix(rule.Raw, "/")
 			if matchesSyncRules(base, exclude) {
 				continue
 			}
-			return stats, fmt.Errorf("上游目标版本中未找到受管路径 %q", rule.raw)
+			return stats, fmt.Errorf("上游目标版本中未找到受管路径 %q", rule.Raw)
 		}
 	}
 

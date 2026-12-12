@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,148 +8,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"egaforge/studio/internal/cmake"
 )
 
 const defaultFirmwareArtifactName = "EGAForge"
 
-type cmakePresetsFile struct {
-	ConfigurePresets []cmakeConfigurePreset `json:"configurePresets"`
-}
-
-type cmakeConfigurePreset struct {
-	Name      string          `json:"name"`
-	Hidden    bool            `json:"hidden"`
-	Inherits  json.RawMessage `json:"inherits"`
-	BinaryDir string          `json:"binaryDir"`
-}
-
-func (p cmakeConfigurePreset) parentNames() ([]string, error) {
-	trimmed := strings.TrimSpace(string(p.Inherits))
-	if trimmed == "" || trimmed == "null" {
-		return nil, nil
-	}
-	var single string
-	if err := json.Unmarshal(p.Inherits, &single); err == nil {
-		if single == "" {
-			return nil, nil
-		}
-		return []string{single}, nil
-	}
-	var many []string
-	if err := json.Unmarshal(p.Inherits, &many); err == nil {
-		return many, nil
-	}
-	return nil, fmt.Errorf("preset %q 的 inherits 字段格式无效", p.Name)
-}
-
 // resolveCMakePresetBinaryDir 解析项目根目录的 CMakePresets.json（及可选
 // CMakeUserPresets.json），校验目标 configure preset 存在并返回其构建目录绝对路径。
 func resolveCMakePresetBinaryDir(root, presetName string) (string, error) {
-	mainPath := filepath.Join(root, "CMakePresets.json")
-	presets, err := loadCMakePresetsFile(mainPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("未找到 CMakePresets.json: %s", mainPath)
-		}
-		return "", err
-	}
-
-	byName := make(map[string]cmakeConfigurePreset, len(presets.ConfigurePresets))
-	for _, preset := range presets.ConfigurePresets {
-		if preset.Name != "" {
-			byName[preset.Name] = preset
-		}
-	}
-
-	userPath := filepath.Join(root, "CMakeUserPresets.json")
-	if userPresets, userErr := loadCMakePresetsFile(userPath); userErr == nil {
-		for _, preset := range userPresets.ConfigurePresets {
-			if preset.Name != "" {
-				byName[preset.Name] = preset
-			}
-		}
-	} else if !errors.Is(userErr, os.ErrNotExist) {
-		return "", userErr
-	}
-
-	target, exists := byName[presetName]
-	if !exists || target.Hidden {
-		available := make([]string, 0, len(byName))
-		for name, preset := range byName {
-			if !preset.Hidden {
-				available = append(available, name)
-			}
-		}
-		sort.Strings(available)
-		if len(available) > 0 {
-			return "", fmt.Errorf("CMakePresets.json 中未找到构建预设 %q（可用预设：%s）",
-				presetName, strings.Join(available, "、"))
-		}
-		return "", fmt.Errorf("CMakePresets.json 中未找到构建预设 %q", presetName)
-	}
-
-	rawDir, err := resolveInheritedBinaryDir(presetName, byName, map[string]bool{})
+	presets, err := cmake.Load(root)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(rawDir) == "" {
-		return filepath.Join(root, "build", presetName), nil
-	}
-	expanded := expandCMakePresetMacros(rawDir, root, presetName)
-	if filepath.IsAbs(expanded) {
-		return filepath.Clean(expanded), nil
-	}
-	return filepath.Clean(filepath.Join(root, filepath.FromSlash(expanded))), nil
-}
-
-func loadCMakePresetsFile(path string) (cmakePresetsFile, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cmakePresetsFile{}, err
-	}
-	var parsed cmakePresetsFile
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return cmakePresetsFile{}, fmt.Errorf("解析 %s 失败: %w", path, err)
-	}
-	return parsed, nil
-}
-
-func resolveInheritedBinaryDir(name string, byName map[string]cmakeConfigurePreset, visited map[string]bool) (string, error) {
-	if visited[name] {
-		return "", nil
-	}
-	visited[name] = true
-	preset, ok := byName[name]
-	if !ok {
-		return "", nil
-	}
-	if strings.TrimSpace(preset.BinaryDir) != "" {
-		return preset.BinaryDir, nil
-	}
-	parents, err := preset.parentNames()
-	if err != nil {
-		return "", err
-	}
-	for _, parent := range parents {
-		dir, err := resolveInheritedBinaryDir(parent, byName, visited)
-		if err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(dir) != "" {
-			return dir, nil
-		}
-	}
-	return "", nil
-}
-
-func expandCMakePresetMacros(value, root, presetName string) string {
-	replacer := strings.NewReplacer(
-		"${sourceDir}", root,
-		"${presetName}", presetName,
-		"${sourceParentDir}", filepath.Dir(root),
-		"${sourceDirName}", filepath.Base(root),
-	)
-	return replacer.Replace(value)
+	cfg, err := presets.Configure(presetName)
+	return cfg.BinaryDir, err
 }
 
 // resolveFirmwareArtifact 解析待烧录的固件路径：

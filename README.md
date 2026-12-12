@@ -49,7 +49,7 @@ ega update --studio     # 安装或更新 Windows 桌面端
 
 ```powershell
 ega version                         # 查看当前版本与平台
-ega doctor                          # 检查本机开发与烧录环境
+ega doctor                          # 离线诊断开发环境、工程配置和代码一致性
 ega config check                    # 校验默认目标配置（[targets].default）
 ega config generate --check         # 检查默认目标生成代码是否与配置同步
 ega firmware build bench            # 按 egaproject.toml 声明构建 Bench 目标
@@ -65,6 +65,28 @@ ega sync --force                    # 忽略受管路径本地未提交修改，
 ```
 
 Windows 桌面端位于 `%USERPROFILE%\.ega\studio\ega-studio.exe`，在固件工程目录启动时会自动识别工程（可加 `--demo` 使用演示数据预览界面）。
+
+## 工程诊断
+
+```powershell
+ega doctor                           # 检查开发环境和工程，核对默认目标的配置与代码
+ega doctor --target bench            # 改为核对 bench 目标的配置与代码
+ega doctor --verbose                 # 展开工具路径、生成文件、CubeMX 配置和战队同步范围
+ega doctor --project-only --all-targets --strict --format json  # CI：仅检查工程
+ega doctor --env-only                # 仅检查工具链与 PATH 中的 ega
+```
+
+工程根目录优先取 `--root`，其次取 `EGA_ROOT`，默认从当前目录向上查找 `egaproject.toml`。
+同时含 `_egadapter/`、`_cmake/` 和 `CMakeLists.txt` 的工程即使丢失清单也会报告错误。
+普通目录默认只检查环境；显式指定根目录、`--project-only`、`--target` 或 `--all-targets` 时要求找到工程。
+
+- 工程检查包括清单和 CLI 版本、工程结构、所有目标的配置路径与生成目录、CMake 配置/构建预设，以及战队统一管理和同步时排除的文件与文件夹。
+- “配置与代码检查目标”列出本次核对 YAML、生成文件、状态机声明与更新调用、CubeMX 生成代码的构建目标。默认取 `[targets].default`；用 `--target` 指定一个目标，或用 `--all-targets` 检查全部目标。
+- CubeMX 检查只核对目标 YAML 的 `overrides` 中声明的设置，用于发现重新生成代码后被重置的值。正常时只显示数量，异常或使用 `--verbose` 时显示具体设置。
+- 文本报告按组列出检查结果，默认汇总正常项、展开异常详情。`--verbose` 仅展开文本明细，统计和退出码仍按原始检查项计算，JSON 输出保持一致。
+- 诊断只读取本地工程，跳过自动更新检查，不构建、生成或同步文件。生成目录有风险时，请先检查 `generated_dir`；`ega config generate` 会清理目录中的残留文件。
+- `OK` 表示通过，`WARN` 提示需确认的差异（如尚未生成的文件），`ERROR` 指明错误，`SKIP` 标记前置条件缺失或不适用的检查。默认完成诊断后返回 0；加 `--strict` 时有 `ERROR` 返回 1。参数错误始终返回非零。
+- `--format json` 保留工具链顶层字段，增加 `cli`、`project.checks` 和 `summary`（`errors`、`warnings`、`skipped`）。未执行的环境或工程部分省略；严格模式失败时仍先向标准输出写完整报告。
 
 ## 从源码构建
 
