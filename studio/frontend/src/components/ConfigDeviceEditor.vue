@@ -7,6 +7,7 @@ import {
   asList,
   asMap,
   asString,
+  CAN_PORTS,
   DEVICE_TYPES,
   deviceInfo,
   hexLabel,
@@ -56,7 +57,7 @@ const ratios = computed(() => asList(device.value.reduction_ratio));
 const supportsSafety = computed(() => info.value.type !== "bmi088");
 
 const motorSafety = computed(
-  () => info.value.type === "dji_motor_group" || info.value.type === "dm_motor"
+  () => info.value.type === "dji_motor_group" || info.value.type === "dm_motor" || info.value.type === "custom"
 );
 
 const safety = computed(() => asMap(device.value.safety));
@@ -135,6 +136,10 @@ function onTypeChange(event: Event): void {
   }
   if (!next.txId) delete device.value.tx_id;
   if (!next.rxId) delete device.value.rx_id;
+  if (next.type === "custom" && !CAN_PORTS.includes(asString(device.value.port))) {
+    delete device.value.tx_id;
+    delete device.value.rx_id;
+  }
   if (next.protocol) {
     ensureProtocol();
   } else {
@@ -143,7 +148,13 @@ function onTypeChange(event: Event): void {
 }
 
 function onPortChange(event: Event): void {
-  setField("port", (event.target as HTMLSelectElement).value);
+  const next = (event.target as HTMLSelectElement).value;
+  setField("port", next);
+  // 自定义设备的链路由端口决定：UART 端口不带 CAN ID。
+  if (info.value.type === "custom" && !CAN_PORTS.includes(next)) {
+    delete device.value.tx_id;
+    delete device.value.rx_id;
+  }
 }
 
 function onModelChange(event: Event): void {

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // lines 收集输出行，最后用 "\n" 连接——与 TypeScript 版 lines.join("\n") 一致。
@@ -38,6 +39,24 @@ func cppIdentifier(value string) string {
 		result = "device_" + result
 	}
 	return result
+}
+
+// pascalCase 把清洗后的标识符转成类名：scale -> Scale，dm_gripper -> DmGripper。
+// 自定义设备的类名约定为 ega::app::custom::<PascalCase(实例名)>。
+func pascalCase(identifier string) string {
+	builder := strings.Builder{}
+	for _, part := range strings.Split(identifier, "_") {
+		if part == "" {
+			continue
+		}
+		runes := []rune(part)
+		builder.WriteRune(unicode.ToUpper(runes[0]))
+		builder.WriteString(string(runes[1:]))
+	}
+	if builder.Len() == 0 {
+		return "Device"
+	}
+	return builder.String()
 }
 
 func cppPort(value any) string {
@@ -212,6 +231,16 @@ func buildRobotFragments(config *Config) robotFragments {
 		case "bmi088":
 			className = "ega::device::imu::Bmi088"
 			constructor = member + "(" + configName + "::make_config())"
+		case "custom":
+			// 自定义设备的类在 app/custom/<实例名>.hpp 里，由用户自己实现协议与命令。
+			className = "ega::app::custom::" + pascalCase(identifier)
+			if _, isCanPort := CanPorts[getString(device, "port")]; isCanPort {
+				constructor = member + "(" + configName + "::port, " + configName + "::tx_id, " + configName +
+					"::rx_id, " + configName + "::watchdog_timeout_ms, " + configName + "::offline_tolerant)"
+			} else {
+				constructor = member + "(" + configName + "::port, " + configName + "::watchdog_timeout_ms, " +
+					configName + "::offline_tolerant)"
+			}
 		default:
 			continue
 		}

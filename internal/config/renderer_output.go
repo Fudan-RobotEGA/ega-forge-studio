@@ -54,32 +54,33 @@ func RenderDeviceConfig(config *Config) string {
 	}
 	guard := "EGA_GENERATED_DEVICE_CONFIG_" + strings.ToUpper(tag) + "_HPP"
 
-	typeNames := make([]string, 0, 8)
+	includes := make([]string, 0, 8)
+	seenIncludes := map[string]struct{}{}
+	pushInclude := func(include string) {
+		if _, exists := seenIncludes[include]; exists {
+			return
+		}
+		seenIncludes[include] = struct{}{}
+		includes = append(includes, include)
+	}
 	hasProtocol := false
 	for _, entry := range config.Devices().Entries() {
 		device := object(entry.Value)
 		if device == nil {
 			continue
 		}
-		if typeName, ok := asString(mustGet(device, "type")); ok {
-			typeNames = append(typeNames, typeName)
+		typeName := getString(device, "type")
+		if typeName == "custom" {
+			// 自定义设备的协议在用户自己的头文件里，按实例名逐个包含。
+			pushInclude(`#include "custom/` + entry.Key + `.hpp"`)
+			continue
 		}
-		if _, ok := protocolDeviceTypes[getString(device, "type")]; ok && object(mustGet(device, "protocol")) != nil {
+		if include, ok := deviceTypeIncludes[typeName]; ok {
+			pushInclude(include)
+		}
+		if _, ok := protocolDeviceTypes[typeName]; ok && object(mustGet(device, "protocol")) != nil {
 			hasProtocol = true
 		}
-	}
-	includes := make([]string, 0, len(typeNames))
-	seenIncludes := map[string]struct{}{}
-	for _, typeName := range typeNames {
-		include, ok := deviceTypeIncludes[typeName]
-		if !ok {
-			continue
-		}
-		if _, exists := seenIncludes[include]; exists {
-			continue
-		}
-		seenIncludes[include] = struct{}{}
-		includes = append(includes, include)
 	}
 	protocolInclude := `#include "generated/device_protocol_generated.hpp"`
 
@@ -120,7 +121,7 @@ func RenderDeviceConfig(config *Config) string {
 		}
 
 		// 离线策略：ignore 放行，其余都要停住自己并自己尝试恢复。
-		if deviceType == "dji_motor_group" || deviceType == "dm_motor" {
+		if deviceType == "dji_motor_group" || deviceType == "dm_motor" || deviceType == "custom" {
 			policy := "ignore"
 			if safety := object(mustGet(device, "safety")); safety != nil {
 				if text, ok := asString(mustGet(safety, "on_offline")); ok {
@@ -618,6 +619,10 @@ func RenderRobotSafety(config *Config) string {
 			actuator = true
 		case "dm_motor":
 			actuator = true
+		case "custom":
+			// 自定义设备一律进停机与恢复：底座对传感器也提供 safe_stop/safe_restore，
+			// 执行器角色由用户类的 on_stop() 保证真的发出零命令。
+			actuator = true
 		}
 		devices = append(devices, safetyDevice{
 			member:   member,
@@ -717,6 +722,12 @@ func RenderRobotStartup(config *Config) string {
 		online := "robot." + member + ".is_online()"
 		actuator := false
 		zeroTorque := ""
+		policy := "ignore"
+		if safety := object(mustGet(device, "safety")); safety != nil {
+			if text, ok := asString(mustGet(safety, "on_offline")); ok {
+				policy = text
+			}
+		}
 		switch deviceType {
 		case "bmi088":
 			online = "robot." + member + ".sensor_valid()"
@@ -727,6 +738,10 @@ func RenderRobotStartup(config *Config) string {
 		case "dm_motor":
 			actuator = true
 			zeroTorque = "(void)robot." + member + ".command_torque(0.0F);"
+		case "custom":
+			// 自定义设备没有统一的零命令接口，不补零；配置了 stop 才当作执行器
+			// 纳入启动等待，其余策略由应用自己决定要不要调 wait_<实例名>()。
+			actuator = policy == "stop"
 		}
 		devices = append(devices, startupDevice{
 			identifier: identifier,

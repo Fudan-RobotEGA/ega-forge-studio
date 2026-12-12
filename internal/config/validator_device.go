@@ -14,6 +14,10 @@ var uartDeviceTypes = map[string]struct{}{
 	"fsi6x": {}, "dt7": {}, "vt13": {}, "board_comm_uart": {}, "referee": {},
 }
 
+// customDeviceFields 是自定义设备允许的配置字段。协议、字段与命令都在
+// app/custom/<实例名>.hpp 的用户代码里，配置只负责实例接线与安全策略。
+var customDeviceFields = []string{"type", "port", "tx_id", "rx_id", "safety"}
+
 func checkDeviceProtocol(errors *[]Error, name string, device *Map) {
 	protocol := object(mustGet(device, "protocol"))
 	label := "devices." + name + ".protocol"
@@ -204,6 +208,9 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 	if deviceType == "bmi088" {
 		allowed = []string{"type", "mount", "vqf"}
 	}
+	if deviceType == "custom" {
+		allowed = customDeviceFields
+	}
 	checkFields(errors, device, label, allowed...)
 
 	rawPort, hasPort := device.Get("port")
@@ -261,6 +268,19 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 		checkCanID(errors, mustGet(device, "rx_id"), label+".rx_id", false)
 		register(mustGet(device, "rx_id"), "rx_id")
 	}
+
+	// 自定义设备的链路由端口决定：CAN 必须成对给出收发 ID，UART 不带 CAN ID。
+	if deviceType == "custom" {
+		if _, isCanPort := CanPorts[port]; isCanPort {
+			if !device.Has("tx_id") || !device.Has("rx_id") {
+				add(errors, label, "CAN 自定义设备必须同时配置 tx_id 和 rx_id")
+			}
+		} else if _, isUartPort := UartPorts[port]; isUartPort {
+			if device.Has("tx_id") || device.Has("rx_id") {
+				add(errors, label, "UART 自定义设备不需要 tx_id 和 rx_id")
+			}
+		}
+	}
 	if device.Has("safety") {
 		safety := object(mustGet(device, "safety"))
 		if safety == nil {
@@ -275,8 +295,8 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 			switch onOffline {
 			case "ignore", "disable_all":
 			case "stop":
-				if deviceType != "dji_motor_group" && deviceType != "dm_motor" {
-					add(errors, label+".safety.on_offline", "只有电机设备支持 stop")
+				if deviceType != "dji_motor_group" && deviceType != "dm_motor" && deviceType != "custom" {
+					add(errors, label+".safety.on_offline", "只有电机设备和自定义设备支持 stop")
 				}
 			default:
 				add(errors, label+".safety.on_offline", "必须是 ignore、stop 或 disable_all")
