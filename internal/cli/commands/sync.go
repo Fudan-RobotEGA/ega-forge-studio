@@ -63,6 +63,7 @@ func NewSyncCommand(settings *utils.Options) *cobra.Command {
 				Yes:              yes,
 				Force:            force,
 				RequestedVersion: requested,
+				CLIVersion:       settings.CLIVersion,
 			})
 		},
 	}
@@ -75,6 +76,7 @@ type syncOptions struct {
 	Yes              bool
 	Force            bool
 	RequestedVersion string
+	CLIVersion       string
 }
 
 // gitOutput 是一次 git 调用的原始结果；非零退出码不是 error，由调用方判断。
@@ -268,6 +270,42 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 		return fmt.Errorf("当前项目版本 %s 已是目标版本或更新版本（目标 %s）；如需强制重拉请加 --force。", manifest.Forge.Version, targetTag.name)
 	}
 
+	stagingDir, err := fetchUpstreamTagToTemp(url, targetTag.name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stagingDir) }()
+
+	manifestPlan, err := planUpstreamManifestSync(manifest, stagingDir, targetTag.name, opts.CLIVersion)
+	if err != nil {
+		return err
+	}
+	effectiveManaged := manifest.Sync.Managed
+	if manifestPlan.NextManaged != nil {
+		effectiveManaged = manifestPlan.NextManaged
+		managedRules, err = compileSyncRules(effectiveManaged)
+		if err != nil {
+			return fmt.Errorf("合并上游 [sync].managed 规则无效: %w", err)
+		}
+		if !opts.Force {
+			dirty, dirtyErr := dirtyManagedFiles(absRoot, managedRules, excludeRules)
+			if dirtyErr != nil {
+				return dirtyErr
+			}
+			if len(dirty) > 0 {
+				return fmt.Errorf(
+					"新增受管路径存在未提交的本地修改，已中止同步：\n  %s\n请先提交/还原修改，或使用 --force 强制覆盖，或将自定义路径加入 %s 的 [sync].exclude。",
+					strings.Join(dirty, "\n  "),
+					config.ManifestFileName,
+				)
+			}
+		}
+	}
+
+	if manifestPlan.hasChanges() {
+		printSyncManifestChanges(targetTag.name, manifest, manifestPlan)
+	}
+
 	if !opts.Yes {
 		confirmed, err := promptToSync(targetTag.name, manifest.Forge.Version, len(managedRules))
 		if err != nil {
@@ -279,18 +317,16 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 		}
 	}
 
-	stagingDir, err := fetchUpstreamTagToTemp(url, targetTag.name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(stagingDir) }()
-
 	stats, err := applyManagedSync(absRoot, stagingDir, managedRules, excludeRules)
 	if err != nil {
 		return err
 	}
 
-	if err := config.UpdateManifestForgeVersion(absRoot, targetTag.name); err != nil {
+	if err := config.UpdateManifestAfterSync(absRoot, config.ManifestSyncUpdate{
+		Version: targetTag.name,
+		MinCLI:  manifestPlan.NextMinCLI,
+		Managed: manifestPlan.NextManaged,
+	}); err != nil {
 		return err
 	}
 
@@ -299,6 +335,103 @@ func syncProject(manifest *config.Manifest, opts syncOptions) error {
 		targetTag.name, stats.updated, stats.unchanged, stats.removed, stats.skipped,
 	)))
 	return nil
+}
+
+type upstreamManifestSyncPlan struct {
+	NextMinCLI     string
+	NextManaged    []string
+	AddedManaged   []string
+	RemovedManaged []string
+}
+
+func (p upstreamManifestSyncPlan) hasChanges() bool {
+	return p.NextMinCLI != "" || len(p.AddedManaged) > 0 || len(p.RemovedManaged) > 0
+}
+
+func planUpstreamManifestSync(local *config.Manifest, stagingDir, targetTag, cliVersion string) (upstreamManifestSyncPlan, error) {
+	var plan upstreamManifestSyncPlan
+	if _, err := os.Lstat(config.ManifestPath(stagingDir)); os.IsNotExist(err) {
+		return plan, nil
+	}
+	upVersion, err := config.ReadManifestVersion(stagingDir)
+	if err != nil {
+		return plan, fmt.Errorf("读取上游版本 %s 的 %s 失败: %w", targetTag, config.ManifestFileName, err)
+	}
+	if upVersion > config.SupportedManifestVersion || upVersion > local.ManifestVersion {
+		return plan, fmt.Errorf(
+			"目标版本 %s 需要 manifest_version = %d（当前工程为 %d，当前 CLI 最高支持 %d），存在清单结构变更，请先运行 ega update 升级 CLI 并运行 ega migrate。",
+			targetTag, upVersion, local.ManifestVersion, config.SupportedManifestVersion,
+		)
+	}
+	upManifest, err := config.LoadManifest(stagingDir)
+	if err != nil {
+		return plan, fmt.Errorf("解析上游版本 %s 的 %s 失败: %w", targetTag, config.ManifestFileName, err)
+	}
+	if strings.TrimSpace(cliVersion) != "" {
+		if err := upManifest.CheckMinCLIVersion(cliVersion); err != nil {
+			return plan, fmt.Errorf("目标版本 %s 要求更高版本的 EGA-CLI：%w（请先运行 ega update）", targetTag, err)
+		}
+	}
+	if cmp, ok := config.CompareSemVerStrings(upManifest.Forge.MinCLI, local.Forge.MinCLI); ok && cmp > 0 {
+		plan.NextMinCLI = upManifest.Forge.MinCLI
+	}
+
+	// 计算 [sync].managed 增量：追加上游新增的受管路径，移除上游已废弃且不再存在的受管路径。
+	normalizeKey := func(raw string) string {
+		trimmed := strings.TrimSpace(raw)
+		cleaned := path.Clean(trimmed)
+		if strings.HasSuffix(trimmed, "/") {
+			return cleaned + "/"
+		}
+		return cleaned
+	}
+	upSet := make(map[string]bool, len(upManifest.Sync.Managed))
+	for _, item := range upManifest.Sync.Managed {
+		upSet[normalizeKey(item)] = true
+	}
+	localSet := make(map[string]bool, len(local.Sync.Managed))
+	next := make([]string, 0, len(local.Sync.Managed)+len(upManifest.Sync.Managed))
+	for _, item := range local.Sync.Managed {
+		key := normalizeKey(item)
+		localSet[key] = true
+		if upSet[key] {
+			next = append(next, item)
+			continue
+		}
+		// 若该路径在上游清单已移除，且上游目录中确实不存在该路径（非通配符），则视为上游已废弃路径。
+		if !strings.ContainsAny(key, "*?[") {
+			candidate := filepath.Join(stagingDir, filepath.FromSlash(strings.TrimSuffix(key, "/")))
+			if _, statErr := os.Lstat(candidate); os.IsNotExist(statErr) {
+				plan.RemovedManaged = append(plan.RemovedManaged, item)
+				continue
+			}
+		}
+		next = append(next, item)
+	}
+	for _, item := range upManifest.Sync.Managed {
+		key := normalizeKey(item)
+		if !localSet[key] {
+			plan.AddedManaged = append(plan.AddedManaged, item)
+			next = append(next, item)
+		}
+	}
+	if len(plan.AddedManaged) > 0 || len(plan.RemovedManaged) > 0 {
+		plan.NextManaged = next
+	}
+	return plan, nil
+}
+
+func printSyncManifestChanges(targetTag string, local *config.Manifest, plan upstreamManifestSyncPlan) {
+	fmt.Printf("目标版本 %s 将同步更新 %s 中的以下字段：\n", targetTag, config.ManifestFileName)
+	if plan.NextMinCLI != "" {
+		fmt.Printf("  - forge.min_cli：%s → %s\n", local.Forge.MinCLI, plan.NextMinCLI)
+	}
+	if len(plan.AddedManaged) > 0 {
+		fmt.Printf("  - sync.managed 新增：%s\n", strings.Join(plan.AddedManaged, "、"))
+	}
+	if len(plan.RemovedManaged) > 0 {
+		fmt.Printf("  - sync.managed 移除：%s\n", strings.Join(plan.RemovedManaged, "、"))
+	}
 }
 
 func resolveSyncTargetTag(tags []versionTag, requested string) (versionTag, error) {

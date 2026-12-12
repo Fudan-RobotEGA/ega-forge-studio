@@ -468,3 +468,84 @@ func TestCopySyncFileSkipsUnchangedContent(t *testing.T) {
 		t.Fatalf("更新后内容 = %q", string(got))
 	}
 }
+
+func TestSyncUpdatesMinCLIAndManagedFromUpstream(t *testing.T) {
+	project, upstream := newSyncFixture(t, config.ProjectTypeRobot, nil)
+
+	// 在上游 v0.3.0 中新增受管目录 _hal/、抬高 min_cli 到 0.5.0，并写好上游 egaproject.toml。
+	writeSyncTestFile(t, upstream, "_hal/driver.hpp", "// hal v0.3.0\n")
+	writeSyncTestFile(t, upstream, config.ManifestFileName, `manifest_version = 1
+[project]
+name = "EGA-Forge"
+type = "forge"
+[forge]
+version = "0.3.0"
+min_cli = "0.5.0"
+[sync]
+managed = ["_egadapter/", "_hal/", "CMakeLists.txt"]
+[targets]
+default = "robot"
+[targets.robot]
+config = "config/targets/robot.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+`)
+	runMigrateTestGit(t, upstream, "add", ".")
+	runMigrateTestGit(t, upstream, "commit", "-m", "v0.3.0 add _hal and bump min_cli")
+	runMigrateTestGit(t, upstream, "tag", "v0.3.0")
+
+	manifest, err := config.LoadManifest(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 若当前 CLI 低于上游 min_cli，应先拒绝并提示 ega update。
+	if err := syncProject(manifest, syncOptions{Yes: true, CLIVersion: "0.4.0"}); err == nil || !strings.Contains(err.Error(), "ega update") {
+		t.Fatalf("CLI 版本低于上游 min_cli 时应拦截，实际：%v", err)
+	}
+
+	// 2. CLI 满足要求时，--yes 应同步新增的 _hal/ 并原地更新 version、min_cli 和 managed。
+	if err := syncProject(manifest, syncOptions{Yes: true, CLIVersion: "0.6.2"}); err != nil {
+		t.Fatalf("syncProject 失败: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "_hal", "driver.hpp")); err != nil {
+		t.Fatalf("新增受管目录 _hal/ 未同步到本地: %v", err)
+	}
+	updated, err := config.LoadManifest(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Forge.Version != "0.3.0" || updated.Forge.MinCLI != "0.5.0" {
+		t.Fatalf("清单版本或 min_cli 未更新: %+v", updated.Forge)
+	}
+	foundHal := false
+	for _, m := range updated.Sync.Managed {
+		if m == "_hal/" {
+			foundHal = true
+		}
+	}
+	if !foundHal {
+		t.Fatalf("清单 [sync].managed 缺少 _hal/: %v", updated.Sync.Managed)
+	}
+
+	// 3. 若上游 v0.4.0 升到 manifest_version = 2，ega sync 必须拒绝并引导 ega migrate。
+	writeSyncTestFile(t, upstream, config.ManifestFileName, "manifest_version = 2\n")
+	runMigrateTestGit(t, upstream, "add", config.ManifestFileName)
+	runMigrateTestGit(t, upstream, "commit", "-m", "v0.4.0 manifest v2")
+	runMigrateTestGit(t, upstream, "tag", "v0.4.0")
+
+	if err := syncProject(updated, syncOptions{Yes: true, Force: true, CLIVersion: "0.6.2"}); err == nil || !strings.Contains(err.Error(), "ega migrate") {
+		t.Fatalf("上游 manifest_version 升级时应拒绝 sync 并引导 ega migrate，实际：%v", err)
+	}
+}
+
+func writeSyncTestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
