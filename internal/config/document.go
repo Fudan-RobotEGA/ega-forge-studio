@@ -56,6 +56,14 @@ func OpenDocument(root, target string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	return OpenDocumentFromManifest(manifest, target)
+}
+
+// OpenDocumentFromManifest 使用已经核对过的清单，避免编辑期间再次解析目标映射。
+func OpenDocumentFromManifest(manifest *Manifest, target string) (*Document, error) {
+	if manifest == nil {
+		return nil, &ConfigError{Message: "项目清单未加载"}
+	}
 	if target == "" {
 		target = manifest.Targets.Default
 	}
@@ -63,6 +71,7 @@ func OpenDocument(root, target string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	root := manifest.Root
 	filePath := filepath.Join(root, filepath.FromSlash(item.Config))
 	doc, err := OpenDocumentFile(root, target, filePath)
 	if err != nil {
@@ -136,8 +145,8 @@ func (d *Document) Set(value any, path ...string) error {
 	return d.apply(Edit{Path: path, Value: raw})
 }
 
-// Check 解析当前文本并返回校验问题；YAML 语法错误按 error 返回。
-func (d *Document) Check() ([]Error, error) {
+// Config 返回带目标变体和生成目录的当前编辑结果，不读取或修改磁盘。
+func (d *Document) Config() (*Config, error) {
 	text, err := d.render()
 	if err != nil {
 		return nil, err
@@ -148,6 +157,15 @@ func (d *Document) Check() ([]Error, error) {
 	}
 	parsed.Variant = d.variant
 	parsed.GeneratedDir = d.generatedDir
+	return parsed, nil
+}
+
+// Check 解析当前文本并返回校验问题；YAML 语法错误按 error 返回。
+func (d *Document) Check() ([]Error, error) {
+	parsed, err := d.Config()
+	if err != nil {
+		return nil, err
+	}
 	return Validate(parsed), nil
 }
 
@@ -162,8 +180,13 @@ func (d *Document) Save(expectedRevision string) (string, error) {
 	if readErr != nil {
 		return "", &ConfigError{Message: "读取配置文件失败: " + d.path}
 	}
-	if expectedRevision != "" && hashBytes(onDisk) != expectedRevision {
+	current := hashBytes(onDisk)
+	if expectedRevision != "" && current != expectedRevision {
 		return "", ErrConflict
+	}
+	// 仅重新生成当前目标时仍检查版本，但不改写 YAML 和修改时间。
+	if text == d.source && current == d.revision {
+		return d.revision, nil
 	}
 	data := []byte(text)
 	if d.crlf {
@@ -235,6 +258,11 @@ func (d *Document) render() (string, error) {
 	if d.document == nil {
 		return "", &ConfigError{Message: "配置文档为空"}
 	}
+	original, originalErr := Decode([]byte(d.source))
+	edited, editedErr := decodeNode(d.document)
+	if originalErr == nil && editedErr == nil && reflect.DeepEqual(original, edited) {
+		return d.source, nil
+	}
 	var buffer bytes.Buffer
 	encoder := yaml.NewEncoder(&buffer)
 	encoder.SetIndent(2)
@@ -244,7 +272,68 @@ func (d *Document) render() (string, error) {
 	if err := encoder.Close(); err != nil {
 		return "", &ConfigError{Message: "编码 YAML 失败: " + err.Error()}
 	}
-	return normalizeDocumentText(buffer.String()), nil
+	rendered := normalizeDocumentText(buffer.String())
+	if originalErr == nil && editedErr == nil {
+		rendered = preserveSections(d.source, rendered, object(original), object(edited))
+	}
+	return rendered, nil
+}
+
+// yaml.v3 会重排整篇文档的缩进和行内映射。按顶层键划分区段，复用未编辑
+// 分区及原有的分隔空行、注释。非普通块映射或拼接后语义不同则保留编码结果。
+func preserveSections(source, rendered string, before, after *Map) string {
+	type section struct{ prefix, body string }
+	split := func(text string, values *Map) map[string]section {
+		parts := make(map[string]section)
+		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		end := len(lines)
+		for i := end - 1; i >= 0; i-- {
+			key := strings.TrimSuffix(documentKeyLine.FindString(lines[i]), ":")
+			if key == "" {
+				continue
+			}
+			if _, ok := values.Get(key); !ok {
+				return nil
+			}
+			start := i
+			for start > 0 && (lines[start-1] == "" || strings.HasPrefix(lines[start-1], "#")) {
+				start--
+			}
+			var prefix string
+			if start < i {
+				prefix = strings.Join(lines[start:i], "\n") + "\n"
+			}
+			parts[key] = section{prefix, strings.Join(lines[i:end], "\n")}
+			end = start
+		}
+		if end != 0 || len(parts) != values.Len() {
+			return nil
+		}
+		return parts
+	}
+	old, next := split(source, before), split(rendered, after)
+	if old == nil || next == nil {
+		return rendered
+	}
+	out := make([]string, 0, after.Len())
+	for _, key := range after.Keys() {
+		part := next[key]
+		if previous, ok := old[key]; ok {
+			part.prefix = previous.prefix
+			if equalValue(mustGet(before, key), mustGet(after, key)) {
+				part.body = previous.body
+			}
+		}
+		out = append(out, part.prefix+part.body)
+	}
+	text := strings.Join(out, "\n")
+	if strings.HasSuffix(source, "\n") {
+		text += "\n"
+	}
+	if check, err := Decode([]byte(text)); err != nil || !reflect.DeepEqual(check, after) {
+		return rendered
+	}
+	return text
 }
 
 // normalizeDocumentText 恢复 yaml.v3 编码时丢掉的排版：顶层项之间空一行。

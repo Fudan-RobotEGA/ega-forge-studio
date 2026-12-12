@@ -3,6 +3,7 @@ import { computed } from "vue";
 import {
   baudrate,
   connect,
+  competitionTargets,
   debugInfo,
   demoMode,
   disconnect,
@@ -12,6 +13,7 @@ import {
   refreshPorts,
   selectedPort,
   setDemo,
+  switchDebugTarget,
   status
 } from "../studio";
 
@@ -40,6 +42,20 @@ const diagnostics = computed(() => [
     </header>
 
     <div class="panels">
+      <article class="panel-card wide">
+        <h2>调试目标</h2>
+        <div class="form-row">
+          <select title="调试目标" :value="project.debugTarget" :disabled="!competitionTargets.length" @change="switchDebugTarget">
+            <option value="">未选择</option>
+            <option v-for="target in competitionTargets" :key="target.name" :value="target.name">{{ target.name }} · {{ target.config }}</option>
+          </select>
+          <span class="muted">编辑目标 {{ project.editTarget || "未选择" }}</span>
+        </div>
+        <p v-if="!competitionTargets.length" class="hint">此工程只有 Bench 目标，无法使用 Debug 串口、变量读写或演示模式。</p>
+        <p v-else class="hint">调试只使用 competition 目标。切换调试目标会断开连接并清空当前数据。</p>
+      </article>
+
+      <template v-if="project.debugTarget">
       <article class="panel-card">
         <h2>串口</h2>
         <div class="form-row">
@@ -112,6 +128,7 @@ const diagnostics = computed(() => [
         </div>
         <p class="hint">项目：{{ debugInfo?.projectRoot }}<br />目标：{{ debugInfo?.target }} · 变量 {{ debugInfo?.variableCount }} 项</p>
       </article>
+      </template>
     </div>
   </section>
 </template>

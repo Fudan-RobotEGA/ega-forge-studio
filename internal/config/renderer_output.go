@@ -276,7 +276,7 @@ func RenderDeviceConfig(config *Config) string {
 func RenderDebugConfig(config *Config) string {
 	debug := config.Debug()
 	messages := object(mustGet(debug, "messages"))
-	guard := "EGA_GENERATED_DEBUG_CONFIG_" + strings.ToUpper(config.Target) + "_HPP"
+	guard := "EGA_GENERATED_DEBUG_CONFIG_" + strings.ToUpper(cppIdentifier(config.Target)) + "_HPP"
 	boolFlag := func(value any) string {
 		if truthy(value) {
 			return "1"
@@ -521,7 +521,7 @@ func RenderVarTableConfig(config *Config) string {
 // RenderBenchDaqConfig 生成 Bench 采集链路的配置头。daq 段是端口、块容量、
 // schema 编号和采样率上限的唯一来源；固件只读取生成结果。
 func RenderBenchDaqConfig(config *Config) string {
-	guard := "EGA_GENERATED_DAQ_CONFIG_" + strings.ToUpper(config.Target) + "_HPP"
+	guard := "EGA_GENERATED_DAQ_CONFIG_" + strings.ToUpper(cppIdentifier(config.Target)) + "_HPP"
 
 	output := &lines{}
 	output.push(
@@ -909,7 +909,7 @@ func OutputFiles(config *Config) []GeneratedFile {
 	machines := config.FsmMachines()
 	for _, machine := range machines {
 		files = append(files, GeneratedFile{
-			Path:     filepath.Join(dir, "fsm_"+machine.Name+"_generated.hpp"),
+			Path:     filepath.Join(dir, fsmHeaderName(machine.Name)),
 			Contents: RenderFsm(machine),
 		})
 	}

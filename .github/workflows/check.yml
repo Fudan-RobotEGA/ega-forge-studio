@@ -72,6 +72,7 @@ jobs:
         run: go build -trimpath -o build/bin/ega-windows-amd64.exe ./cmd/ega
       - name: Build Windows desktop app
         run: |
+          $studioVersion = (Get-Content -Raw -LiteralPath VERSION).Trim()
           $stage = Join-Path $env:GITHUB_WORKSPACE '.temp/studio'
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force "$stage/frontend", "$stage/build" | Out-Null
@@ -85,7 +86,7 @@ jobs:
           Copy-Item build/windows "$stage/build/windows" -Recurse
           Push-Location $stage
           try {
-            wails build -s -m -nosyncgomod -nocolour
+            wails build -s -m -nosyncgomod -nocolour -ldflags "-X main.Version=$studioVersion"
             if ($LASTEXITCODE -ne 0) { throw 'Wails build failed.' }
           } finally {
             Pop-Location

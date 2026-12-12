@@ -416,6 +416,10 @@ func checkFsm(errors *[]Error, config *Config) {
 			add(errors, "fsm."+name, "名字只能是小写字母、数字和下划线，且以字母开头")
 			continue
 		}
+		if name == "robots" {
+			add(errors, "fsm", "robots 与状态机聚合头 fsm_robots_generated.hpp 冲突，请使用其他名称")
+			continue
+		}
 		if seen[name] {
 			add(errors, "fsm."+name, "重复引用")
 			continue

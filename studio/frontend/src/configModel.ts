@@ -25,11 +25,13 @@ function scalarValue(text: string, tag: string): ConfigValue {
   if (tag === "!!null") return null;
   if (tag === "!!bool") return text === "true" || text === "True" || text === "TRUE";
   if (tag === "!!int") {
-    const parsed = parseIntAuto(text);
-    return parsed === null ? text : parsed;
+    // YAML 整数还支持旧式八进制、二进制和分隔符。只在解码时采用这些规则。
+    const digits = text.replace(/_/g, "").replace(/^[+-]/, "").replace(/^0([0-7]+)$/, "0o$1");
+    const parsed = Number(digits) * (text.startsWith("-") ? -1 : 1);
+    return Number.isFinite(parsed) ? parsed : text;
   }
   if (tag === "!!float") {
-    const parsed = Number(text);
+    const parsed = Number(text.replace(/_/g, ""));
     return Number.isFinite(parsed) ? parsed : text;
   }
   return text;
@@ -168,6 +170,7 @@ export function defaultDevice(type: string): ConfigMap {
 
 export const PROTOCOL_FIELD_TYPES = ["bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "float32"];
 export const TELEMETRY_FIELD_TYPES = ["int8", "uint8", "int16", "uint16", "int32", "uint32", "float32"];
+export const VARIABLE_TYPES = ["bool", ...TELEMETRY_FIELD_TYPES];
 
 const FIELD_BYTES: Record<string, number> = {
   bool: 1,

@@ -261,10 +261,46 @@ body {
 
 .content {
   grid-area: content;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+
+.project-empty {
+  margin: auto;
+  width: min(540px, 88%);
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.project-empty h1 {
+  font-size: 18px;
+}
+
+.project-error {
+  margin: 8px 12px 0;
+}
+
+.project-error span,
+.editor-message pre {
+  overflow: auto;
+  max-height: 50vh;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.project-error span {
+  flex: 1;
+  max-height: 18vh;
+}
+
+.project-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .page {

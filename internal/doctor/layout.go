@@ -1,39 +1,12 @@
 package doctor
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"egaforge/studio/internal/config"
 )
-
-// 生成和同步会清理文件，检查相对路径时也检查已有的每一级目录。
-func safePath(root, rel string) error {
-	local := filepath.Clean(filepath.FromSlash(rel))
-	if !filepath.IsLocal(local) || local == "." {
-		return fmt.Errorf("路径必须位于工程内：%s", rel)
-	}
-	current := root
-	for _, part := range strings.Split(local, string(filepath.Separator)) {
-		if strings.EqualFold(part, ".git") {
-			return fmt.Errorf("路径涉及 .git 目录：%s", rel)
-		}
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("路径经过符号链接：%s", current)
-		}
-	}
-	return nil
-}
 
 func (r *Report) layout(m *config.Manifest) {
 	dirs := []string{"_cmake", "_egadapter", "_third_party"}

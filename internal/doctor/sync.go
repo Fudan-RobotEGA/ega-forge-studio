@@ -39,7 +39,7 @@ func (r *Report) syncRules(s config.SyncManifest) {
 				prefix = path.Dir(prefix[:i])
 			}
 			if prefix != "." {
-				if err := safePath(r.Root, prefix); err != nil {
+				if err := config.CheckProjectPath(r.Root, prefix); err != nil {
 					r.add("sync", Error, "sync.unsafe", "", rule.Raw, err.Error(), "检查同步路径")
 					continue
 				}

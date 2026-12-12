@@ -1,8 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRefs, watch } from "vue";
 import mermaid from "mermaid";
-import { fsmApi, type FsmFileInfo, type FsmSummary } from "../api";
-import { showNotice, theme } from "../studio";
+import { fsmApi, type FsmFileInfo, type FsmFileView, type FsmSaveResult, type FsmSummary } from "../api";
+import { busy, canEditFsm, editTarget, project, runOperation, showNotice, theme } from "../studio";
+import {
+  configDraft,
+  configDirty,
+  confirmDiscard,
+  fsmDraft,
+  fsmDirty as dirty,
+  saveFeedback,
+  saveWithConfirmation
+} from "../editors";
 
 defineOptions({ name: "FsmPage" });
 
@@ -12,25 +21,21 @@ interface Snippet {
   text: string;
 }
 
-const files = ref<FsmFileInfo[]>([]);
-const current = ref("");
-const text = ref("");
-const baseline = ref("");
+const { files, current, text, baseline } = toRefs(fsmDraft);
 const summary = ref<FsmSummary | null>(null);
 const preview = ref("");
 const previewError = ref("");
 const loading = ref(false);
 const saving = ref(false);
-const toggling = ref("");
 const newName = ref("");
-const dirty = computed(() => text.value !== baseline.value);
+let disposed = false;
 
 /** 状态机名字同时是文件名、命名空间名与生成头文件名，规则与后端一致。 */
 const NAME_PATTERN = /^[a-z][a-z0-9_]*$/;
 const canCreate = computed(
   () =>
     NAME_PATTERN.test(newName.value) &&
-    !files.value.some((entry) => entry.name === newName.value)
+    !files.value.some((entry) => entry.exists && entry.name === newName.value)
 );
 
 const SNIPPETS: Snippet[] = [
@@ -64,13 +69,13 @@ function mermaidBlock(source: string): string {
 let renderToken = 0;
 
 async function renderPreview(source: string): Promise<void> {
+  const token = ++renderToken;
   const block = mermaidBlock(source);
   if (!block.trim()) {
     preview.value = "";
     previewError.value = "正文里没有 mermaid 代码块";
     return;
   }
-  const token = ++renderToken;
   try {
     mermaid.initialize({
       startOnLoad: false,
@@ -98,92 +103,129 @@ function scheduleAnalyze(): void {
 }
 
 async function analyze(): Promise<void> {
-  if (!current.value) return;
-  summary.value = await fsmApi.analyze(current.value, text.value);
-  await renderPreview(text.value);
+  const name = current.value;
+  const source = text.value;
+  if (!name) return;
+  try {
+    const next = await fsmApi.analyze(name, source);
+    if (disposed || current.value !== name || text.value !== source) return;
+    summary.value = next;
+    await renderPreview(source);
+  } catch (error) {
+    if (!disposed) showNotice(String(error), true);
+  }
 }
 
-async function loadFiles(openName?: string): Promise<void> {
+function displayFile(view: FsmFileView | null): void {
+  window.clearTimeout(analyzeTimer);
+  current.value = view?.name ?? "";
+  text.value = view?.text ?? "";
+  baseline.value = text.value;
+  fsmDraft.revision = view?.revision ?? "";
+  summary.value = view?.summary ?? null;
+  if (view) void renderPreview(view.text);
+}
+
+async function loadFiles(name = current.value): Promise<void> {
   loading.value = true;
   try {
-    files.value = await fsmApi.files();
-    if (files.value.length === 0) {
-      current.value = "";
+    const list = await fsmApi.files(project.value.editTarget);
+    if (disposed) return;
+    const entries = list.files ?? [];
+    const selected = entries.find(entry => entry.exists && entry.name === name) ?? entries.find(entry => entry.exists);
+    const view = selected ? await fsmApi.read(selected.name) : null;
+    if (disposed) return;
+    files.value = entries;
+    fsmDraft.mapping = list.mapping;
+    fsmDraft.yamlRevision = list.revision;
+    displayFile(view);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function reload(): void {
+  if (loading.value) return;
+  void runOperation(async () => {
+    if (await confirmDiscard("重新读取状态机", "fsm")) await loadFiles();
+  });
+}
+
+function open(name: string): void {
+  if (name === current.value) return;
+  void runOperation(async () => {
+    if (!await confirmDiscard("打开另一份状态机", "fsm")) return;
+    displayFile(await fsmApi.read(name));
+  });
+}
+
+function reportResult(result: FsmSaveResult, action: string, refreshError: string): void {
+  const details = [
+    result.message,
+    result.generateError && "生成失败 · " + result.generateError,
+    result.wiringError && "接线失败 · " + result.wiringError,
+    refreshError,
+    ...(result.warnings ?? [])
+  ].filter(Boolean);
+  if (result.affectedTargets?.length) {
+    details.push("以下目标也受影响，需要分别重新生成。\n" + result.affectedTargets.join("、"));
+  }
+  const title = result.generateError || result.wiringError ? action : result.generated?.length
+    ? action + "，已生成当前目标的产物"
+    : action + "，仅保存文本";
+  if (details.length) saveFeedback.value = { title, message: details.join("\n") };
+  else showNotice(title);
+}
+
+function write(action: "save" | "create" | "reference", entry?: FsmFileInfo): void {
+  if (busy.value || loading.value || !canEditFsm.value || !fsmDraft.mapping) return;
+  if (action === "create" && !canCreate.value) return;
+  if (action === "save" && (!current.value || !dirty.value)) return;
+  if (action === "reference" && (!entry || dirty.value)) return;
+  void runOperation(async () => {
+    if (action !== "save" && configDirty.value) {
+      showNotice("请先保存或放弃配置草稿，再更改状态机引用。", true);
       return;
     }
-    const keep = files.value.find((entry) => entry.name === current.value);
-    const target = openName ?? (keep ? keep.name : files.value[0].name);
-    await open(target);
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  } finally {
-    loading.value = false;
-  }
-}
-
-/** 新建状态机：落一个带初始图的 .md，并登记到 robot.yaml 的 fsm 段。 */
-async function createNew(): Promise<void> {
-  const name = newName.value.trim();
-  if (!NAME_PATTERN.test(name)) return;
-  loading.value = true;
-  try {
-    const view = await fsmApi.create(name);
-    newName.value = "";
-    await loadFiles(view.name);
-    showNotice(`已创建 ${view.path}，并登记到 robot.yaml`);
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  } finally {
-    loading.value = false;
-  }
-}
-
-/** 增删引用：引用与否决定这个状态机会不会被生成。 */
-async function toggleReference(entry: FsmFileInfo): Promise<void> {
-  if (toggling.value) return;
-  toggling.value = entry.name;
-  try {
-    files.value = await fsmApi.setReferenced(entry.name, !entry.referenced);
-    showNotice(
-      entry.referenced
-        ? `已取消引用 ${entry.name}，生成物已同步`
-        : `已引用 ${entry.name}，生成物已同步`
-    );
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  } finally {
-    toggling.value = "";
-  }
-}
-
-async function open(name: string): Promise<void> {
-  try {
-    const view = await fsmApi.read(name);
-    current.value = view.name;
-    text.value = view.text;
-    baseline.value = view.text;
-    summary.value = view.summary;
-    await renderPreview(view.text);
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  }
-}
-
-async function save(): Promise<void> {
-  if (!current.value) return;
-  saving.value = true;
-  try {
-    const view = await fsmApi.save(current.value, text.value);
-    text.value = view.text;
-    baseline.value = view.text;
-    summary.value = view.summary;
-    await renderPreview(view.text);
-    showNotice(`已保存 ${view.path}，生成物已同步`);
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  } finally {
-    saving.value = false;
-  }
+    if (action === "create" && !await confirmDiscard("新建状态机", "fsm")) return;
+    const name = action === "create" ? newName.value : entry?.name ?? current.value;
+    const target = project.value.editTarget;
+    const { mapping, revision, yamlRevision } = fsmDraft;
+    const source = text.value;
+    saving.value = true;
+    try {
+      const result = await saveWithConfirmation(token => {
+        if (action === "save") return fsmApi.save(target, mapping, name, revision, source, token);
+        if (action === "create") return fsmApi.create(target, mapping, name, yamlRevision, token);
+        return fsmApi.setReferenced(target, mapping, name, yamlRevision, !entry?.referenced, token);
+      });
+      if (!result) return;
+      if (result.status !== "saved") {
+        const conflict = result.status === "conflict";
+        saveFeedback.value = {
+          title: conflict ? "文件已更改，本次未保存" : "状态机未保存",
+          message: [result.message, ...(result.warnings ?? []), conflict && "请核对外部修改后重新加载。"].filter(Boolean).join("\n")
+        };
+        return;
+      }
+      // 修复 Mermaid 后也要刷新配置校验结果，已有 YAML 草稿留在原快照上。
+      if (!configDirty.value) configDraft.loaded = false;
+      if (action === "create") newName.value = "";
+      let refreshError = "";
+      try {
+        await loadFiles(action === "reference" ? current.value : name);
+      } catch (error) {
+        refreshError = "重新读取失败，请重新加载后继续编辑。" + String(error);
+      }
+      const label = action === "save" ? "已保存 " : action === "create" ? "已创建并引用 " :
+        entry?.referenced ? "已移除引用 " : "已引用 ";
+      reportResult(result, label + name, refreshError);
+    } catch (error) {
+      saveFeedback.value = { title: "状态机操作失败", message: String(error) };
+    } finally {
+      saving.value = false;
+    }
+  });
 }
 
 function discard(): void {
@@ -215,7 +257,14 @@ watch(theme, () => {
 });
 
 onMounted(() => {
-  void loadFiles();
+  if (dirty.value) void analyze();
+  else void loadFiles().catch(error => showNotice(String(error), true));
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  renderToken++;
+  window.clearTimeout(analyzeTimer);
 });
 </script>
 
@@ -224,10 +273,11 @@ onMounted(() => {
     <header class="page-head">
       <h1>状态机</h1>
       <div class="page-tools">
-        <span class="muted">config/fsm/*.md · Mermaid 状态图</span>
+        <span class="muted">{{ project.editTarget }} · {{ editTarget?.config }} · config/fsm/*.md</span>
+        <span v-if="dirty" class="muted">先保存或放弃草稿才能更改引用</span>
         <button class="ghost" :disabled="!dirty" @click="discard">放弃修改</button>
-        <button class="ghost" @click="loadFiles()">重新加载</button>
-        <button class="primary" :disabled="!dirty || saving" @click="save">
+        <button class="ghost" @click="reload">重新加载</button>
+        <button class="primary" :disabled="!dirty || saving" @click="write('save')">
           {{ saving ? "保存中…" : "保存" }}
         </button>
       </div>
@@ -244,12 +294,12 @@ onMounted(() => {
               class="fsm-new-input"
               placeholder="新状态机名"
               spellcheck="false"
-              @keyup.enter="createNew"
+              @keyup.enter="write('create')"
             />
             <button
               class="primary fsm-new-button"
-              :disabled="!canCreate || loading"
-              @click="createNew"
+              :disabled="!canCreate || loading || !fsmDraft.mapping"
+              @click="write('create')"
             >新建</button>
           </div>
           <p v-if="newName && !NAME_PATTERN.test(newName)" class="hint fsm-new-hint">
@@ -264,26 +314,23 @@ onMounted(() => {
             class="tree-item parent fsm-tree-row"
             :class="{ active: entry.name === current }"
           >
-            <button class="fsm-tree-label" @click="open(entry.name)">
+            <button class="fsm-tree-label" :disabled="!entry.exists" @click="open(entry.name)">
               {{ entry.name }}
             </button>
-            <span v-if="entry.referenced" class="muted">已引用</span>
+            <span v-if="!entry.exists" class="muted">文件缺失</span>
+            <span v-else-if="entry.referenced" class="muted">已引用</span>
             <button
               class="ghost fsm-ref"
-              :disabled="toggling === entry.name"
-              :title="
-                entry.referenced
-                  ? '从 robot.yaml 的 fsm 段移除，不再生成产物'
-                  : '登记到 robot.yaml 的 fsm 段，开始生成产物'
-              "
-              @click="toggleReference(entry)"
+              :disabled="dirty"
+              :title="dirty ? '请先保存或放弃状态机草稿' : (entry.referenced ? '移除引用 · ' : '添加引用 · ') + editTarget?.config"
+              @click="write('reference', entry)"
             >{{ entry.referenced ? "移除" : "引用" }}</button>
           </div>
         </aside>
 
         <section class="config-main">
-          <div v-if="files.length === 0" class="empty">
-            config/fsm 下还没有状态机；在左侧输入名字新建一个。
+          <div v-if="!current" class="empty">
+            暂无可打开的状态机。在左侧输入名字新建，或补建缺失文件。
           </div>
 
           <template v-else>

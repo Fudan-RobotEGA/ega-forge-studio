@@ -23,7 +23,7 @@ func TestEmitCountsOnlyFrames(t *testing.T) {
 
 // TestSetDemoAlwaysClears 切换数据源必须发 clear，否则旧数据会留在曲线上。
 func TestSetDemoAlwaysClears(t *testing.T) {
-	app := NewApp(false)
+	app, _ := newEditor(t, editorManifestText)
 	var kinds []string
 	app.sink = func(event session.Event) { kinds = append(kinds, event.Kind) }
 	if err := app.SetDemo(true); err != nil {

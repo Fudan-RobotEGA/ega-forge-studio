@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -152,5 +154,55 @@ func TestPatchUpdateWiringReportsMissingFunction(t *testing.T) {
 	broken := strings.Replace(wiringUpdate, "void update(", "void advance(", 1)
 	if _, err := patchUpdateWiring(broken); err == nil {
 		t.Error("找不到 update 函数时应当报错")
+	}
+}
+
+func TestPatchUpdateWiringRejectsAmbiguousAnchor(t *testing.T) {
+	for _, body := range []string{
+		"// void update()\nvoid other()\n{\n}\n",
+		"void update();\nvoid other()\n{\n}\n",
+		"void update() {}\n",
+	} {
+		if _, err := patchUpdateWiring(body); err == nil {
+			t.Errorf("找不到可靠锚点时应保留源文件：%s", body)
+		}
+	}
+}
+
+func TestCustomWiringRequiresVerifiedInclude(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		file := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range config.ScaffoldPaths() {
+		write(file, "")
+	}
+	cfg := &config.Config{Root: root, GeneratedDir: filepath.Join(root, "app", "custom")}
+	robot := strings.ReplaceAll(wiringRobot, "generated/", "custom/")
+	write(config.FsmRobotHeader, robot)
+	write(config.FsmUpdateSource, wiringUpdate)
+	if err := syncFsmWiring(cfg); err == nil || !strings.Contains(err.Error(), config.FsmRobotHeader) {
+		t.Fatalf("自定义目录缺少明确的引用，应提示具体文件：%v", err)
+	}
+	if readFsmTestFile(t, root, config.FsmRobotHeader) != robot || readFsmTestFile(t, root, config.FsmUpdateSource) != wiringUpdate {
+		t.Fatal("无法确认引用时不应改动源文件")
+	}
+	const include = `#include "custom/fsm_robots_generated.hpp"`
+	write(config.FsmRobotHeader, include+"\n"+robot)
+	for range 2 {
+		if err := syncFsmWiring(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patched := readFsmTestFile(t, root, config.FsmRobotHeader)
+	if strings.Count(patched, include) != 1 || strings.Contains(patched, config.FsmRobotsInclude) || strings.Count(patched, config.FsmMembersMacro) != 1 {
+		t.Fatalf("不应改动已核对的 include 或重复接线：%s", patched)
 	}
 }

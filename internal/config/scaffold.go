@@ -3,10 +3,12 @@ package config
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -63,6 +65,50 @@ func ScaffoldPaths() []string {
 	return paths
 }
 
+// CheckScaffoldIncludes 为使用自定义生成目录的目标检查将要补齐的脚手架。
+// 已存在的应用文件不由脚手架写入，直接由 CheckGeneratedIncludes 诊断。
+func CheckScaffoldIncludes(root string) error {
+	include := regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]*["<]((?:app/)?generated/[^">\r\n]+)[">]`)
+	var conflicts []string
+	for _, file := range scaffoldFiles {
+		exists, err := pathExists(filepath.Join(root, "app", file.path))
+		if err != nil {
+			return err
+		}
+		if !exists && include.Match(file.contents) {
+			conflicts = append(conflicts, path.Join("app", file.path))
+		}
+	}
+	exists, err := pathExists(filepath.Join(root, "app", "main.cpp"))
+	if err != nil {
+		return err
+	}
+	if !exists {
+		data, err := mainTemplate(root)
+		if err != nil {
+			return err
+		}
+		if include.Match(data) {
+			conflicts = append(conflicts, "app/main.cpp")
+		}
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("以下脚手架模板仍引用 generated/：%s", strings.Join(conflicts, "、"))
+	}
+	return nil
+}
+
+func mainTemplate(root string) ([]byte, error) {
+	contents, err := os.ReadFile(filepath.Join(root, "app", mainTemplateName))
+	if errors.Is(err, fs.ErrNotExist) {
+		contents, err = embeddedAppTemplates.ReadFile(path.Join(appTemplatesRoot, mainTemplateName))
+	}
+	if err != nil {
+		return nil, &ConfigError{Message: "读取 main.cpp 模板失败: " + err.Error()}
+	}
+	return contents, nil
+}
+
 // ScaffoldProject 补齐缺失的 app 模板文件，返回新建的文件路径。
 func ScaffoldProject(root string) ([]string, error) {
 	appDirectory := filepath.Join(root, "app")
@@ -91,23 +137,15 @@ func ScaffoldProject(root string) ([]string, error) {
 		created = append(created, target)
 	}
 
-	templatePath := filepath.Join(appDirectory, mainTemplateName)
 	mainPath := filepath.Join(appDirectory, "main.cpp")
 	exists, err := pathExists(mainPath)
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		contents, readErr := os.ReadFile(templatePath)
+		contents, readErr := mainTemplate(root)
 		if readErr != nil {
-			if !errors.Is(readErr, fs.ErrNotExist) {
-				return nil, &ConfigError{Message: "读取模板 " + templatePath + " 失败: " + readErr.Error()}
-			}
-			embeddedPath := path.Join(appTemplatesRoot, mainTemplateName)
-			contents, readErr = embeddedAppTemplates.ReadFile(embeddedPath)
-			if readErr != nil {
-				return nil, &ConfigError{Message: "读取内置模板 " + embeddedPath + " 失败: " + readErr.Error()}
-			}
+			return nil, readErr
 		}
 		if err := os.WriteFile(mainPath, contents, 0o644); err != nil {
 			return nil, &ConfigError{Message: "写入 " + mainPath + " 失败: " + err.Error()}

@@ -2,12 +2,14 @@ package main
 
 import (
 	"errors"
+	"slices"
 
 	"egaforge/studio/internal/config"
 )
 
 // ConfigDocumentSnapshot 是配置页打开文档时的快照。
 type ConfigDocumentSnapshot struct {
+	Mapping    string         `json:"mapping"`
 	Path       string         `json:"path"`
 	Target     string         `json:"target"`
 	Revision   string         `json:"revision"`
@@ -28,7 +30,7 @@ type ConfigPreview struct {
 // ConfigSaveResult 是保存结果。校验不通过和版本冲突都不算调用失败，
 // 界面需要拿到正文和问题清单来展示，因此用 Status 区分。
 type ConfigSaveResult struct {
-	Status        string         `json:"status"` // saved | invalid | conflict
+	Status        string         `json:"status"` // saved | invalid | conflict | confirm
 	Revision      string         `json:"revision"`
 	Text          string         `json:"text"`
 	Problems      []config.Error `json:"problems"`
@@ -37,135 +39,143 @@ type ConfigSaveResult struct {
 	Scaffolded    []string       `json:"scaffolded"`
 	Removed       []string       `json:"removed"`
 	GenerateError string         `json:"generateError"`
+	WiringError   string         `json:"wiringError"`
+	ReloadError   string         `json:"reloadError"`
+	Warnings      []string       `json:"warnings"`
+	Confirmation  string         `json:"confirmation"`
 }
 
-// projectRoot 返回项目根目录；启动时没定位到就再找一次。
-func (a *App) projectRoot() (string, error) {
-	if a.root != "" {
-		return a.root, nil
-	}
-	root, err := locateProject()
+// 调用方持有 opMu。每次使用同一份清单读取文档并核对后续操作的路径。
+func (a *App) openConfigDocument(target string) (*config.Manifest, *config.Document, error) {
+	m, err := a.editorManifest(target)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	a.root = root
-	return root, nil
-}
-
-// openConfigDocument 打开目标配置文件；每次调用都重新读盘，界面拿到的
-// revision 因此始终对应磁盘上的字节。
-func (a *App) openConfigDocument(target string) (*config.Document, error) {
-	if target != "robot" && target != "test" {
-		return nil, errors.New("目标必须是 robot 或 test")
-	}
-	root, err := a.projectRoot()
-	if err != nil {
-		return nil, err
-	}
-	return config.OpenDocument(root, target)
+	doc, err := config.OpenDocumentFromManifest(m, target)
+	return m, doc, err
 }
 
 // ConfigDocument 读取目标配置，返回原文、revision、节点树和校验问题。
 func (a *App) ConfigDocument(target string) (ConfigDocumentSnapshot, error) {
-	document, err := a.openConfigDocument(target)
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	_, doc, err := a.openConfigDocument(target)
 	if err != nil {
 		return ConfigDocumentSnapshot{}, err
 	}
-	tree, err := document.Tree()
+	tree, err := doc.Tree()
 	if err != nil {
 		return ConfigDocumentSnapshot{}, err
 	}
 	snapshot := ConfigDocumentSnapshot{
-		Path:     document.Path(),
-		Target:   document.Target(),
-		Revision: document.Revision(),
-		Text:     document.Original(),
+		Mapping:  a.editMapping(),
+		Path:     doc.Path(),
+		Target:   doc.Target(),
+		Revision: doc.Revision(),
+		Text:     doc.Original(),
 		Tree:     tree,
 	}
-	problems, checkErr := document.Check()
-	if checkErr != nil {
-		snapshot.ParseError = checkErr.Error()
+	if cfg, err := doc.Config(); err != nil {
+		snapshot.ParseError = err.Error()
 	} else {
-		snapshot.Problems = problems
+		snapshot.Problems = editorProblems(cfg)
 	}
 	return snapshot, nil
 }
 
+func editorProblems(cfg *config.Config) []config.Error {
+	problems := config.Validate(cfg)
+	if cfg.IsBench() && len(cfg.FsmNames()) > 0 {
+		problems = append(problems, config.Error{Path: "fsm", Message: "仅竞赛目标可引用状态机"})
+	}
+	return problems
+}
+
+// previewEdits 让预览和保存共用同一套节点合并、校验与移除保护。
+func previewEdits(m *config.Manifest, doc *config.Document, edits []config.Edit) (ConfigPreview, *config.Config, bool) {
+	var preview ConfigPreview
+	before, err := doc.Config()
+	if err != nil {
+		preview.ParseError = err.Error()
+		return preview, nil, false
+	}
+	if err := doc.Apply(edits); err != nil {
+		preview.ParseError = err.Error()
+		return preview, nil, false
+	}
+	preview.Text, err = doc.Text()
+	if err != nil {
+		preview.ParseError = err.Error()
+		return preview, nil, false
+	}
+	preview.Changed = preview.Text != doc.Original()
+	cfg, err := doc.Config()
+	if err != nil {
+		preview.ParseError = err.Error()
+		return preview, nil, false
+	}
+	preview.Problems = editorProblems(cfg)
+	oldNames, newNames := before.FsmNames(), cfg.FsmNames()
+	changed := !cfg.IsBench() && !slices.Equal(oldNames, newNames)
+	if changed {
+		preview.Problems = append(preview.Problems, checkRemovedFsm(m, oldNames, newNames)...)
+	}
+	// 已有引用也可能尚未接线，例如首次生成或上次接线失败后重试。
+	return preview, cfg, changed || !cfg.IsBench() && len(newNames) > 0
+}
+
 // PreviewConfig 应用一批编辑并返回渲染结果与校验问题，不写盘。
-func (a *App) PreviewConfig(target string, edits []config.Edit) (ConfigPreview, error) {
-	document, err := a.openConfigDocument(target)
+func (a *App) PreviewConfig(target, mapping string, edits []config.Edit) (ConfigPreview, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if mapping == "" || mapping != a.editMapping() {
+		return ConfigPreview{}, errors.New("目标映射已变更，请重新加载配置")
+	}
+	m, doc, err := a.openConfigDocument(target)
 	if err != nil {
 		return ConfigPreview{}, err
 	}
-	preview := ConfigPreview{}
-	if applyErr := document.Apply(edits); applyErr != nil {
-		preview.ParseError = applyErr.Error()
-		return preview, nil
-	}
-	text, err := document.Text()
-	if err != nil {
-		preview.ParseError = err.Error()
-		return preview, nil
-	}
-	preview.Text = text
-	preview.Changed = text != document.Original()
-	problems, checkErr := document.Check()
-	if checkErr != nil {
-		preview.ParseError = checkErr.Error()
-	} else {
-		preview.Problems = problems
-	}
+	preview, _, _ := previewEdits(m, doc, edits)
 	return preview, nil
 }
 
-// SaveConfig 校验通过后写盘并重新生成目标文件。
-//
-// 校验不通过时返回 Status=invalid，不写盘；磁盘上的内容在打开之后变过时返回
-// Status=conflict，也不写盘——界面据此提示用户重新加载。
-func (a *App) SaveConfig(target, revision string, edits []config.Edit) (ConfigSaveResult, error) {
-	document, err := a.openConfigDocument(target)
-	if err != nil {
-		return ConfigSaveResult{}, err
-	}
+// SaveConfig 保存当前目标。写入成功后，生成、接线和会话重载分别报告结果。
+func (a *App) SaveConfig(target, mapping, revision string, edits []config.Edit, confirmation string) (ConfigSaveResult, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	result := ConfigSaveResult{Status: "invalid"}
-	if applyErr := document.Apply(edits); applyErr != nil {
-		result.ParseError = applyErr.Error()
+	if mapping == "" || mapping != a.editMapping() {
+		result.ParseError = "目标映射已变更，请重新加载配置"
 		return result, nil
 	}
-	text, err := document.Text()
+	m, doc, err := a.openConfigDocument(target)
+	if err != nil {
+		return result, err
+	}
+	if err := config.CheckGeneratedDir(m, m.Targets.Items[target]); err != nil {
+		result.Problems = []config.Error{{Path: "generated_dir", Message: err.Error()}}
+		return result, nil
+	}
+	preview, cfg, wire := previewEdits(m, doc, edits)
+	result.Text, result.ParseError, result.Problems = preview.Text, preview.ParseError, preview.Problems
+	if result.ParseError != "" || len(result.Problems) > 0 {
+		return result, nil
+	}
+	if revision == "" || revision != doc.Revision() {
+		result.Status = "conflict"
+		return result, nil
+	}
+	plan, err := checkGeneration(m, cfg, confirmation)
 	if err != nil {
 		result.ParseError = err.Error()
 		return result, nil
 	}
-	result.Text = text
-	problems, checkErr := document.Check()
-	if checkErr != nil {
-		result.ParseError = checkErr.Error()
+	result.Warnings, result.Confirmation = plan.warnings, plan.confirmation
+	if result.Confirmation != "" {
+		result.Status = "confirm"
 		return result, nil
 	}
-	if len(problems) > 0 {
-		result.Problems = problems
-		return result, nil
-	}
-	// 被移出引用的状态机如果还被 app 代码 include，保存要挡住：生成器会删掉
-	// 对应的头文件，不先改代码的话固件就编译不过了。
-	root, rootErr := a.projectRoot()
-	beforeNames := []string{}
-	afterNames := []string{}
-	if rootErr == nil {
-		if before, loadErr := config.Load(root, target); loadErr == nil {
-			beforeNames = before.FsmNames()
-			if parsed, parseErr := config.Parse(root, document.Path(), target, []byte(text)); parseErr == nil {
-				afterNames = parsed.FsmNames()
-				removed := checkRemovedFsm(root, beforeNames, afterNames)
-				if len(removed) > 0 {
-					result.Problems = removed
-					return result, nil
-				}
-			}
-		}
-	}
-	latest, err := document.Save(revision)
+	latest, err := doc.Save(revision)
 	if errors.Is(err, config.ErrConflict) {
 		result.Status = "conflict"
 		return result, nil
@@ -173,41 +183,17 @@ func (a *App) SaveConfig(target, revision string, edits []config.Edit) (ConfigSa
 	if err != nil {
 		return result, err
 	}
-	result.Status = "saved"
-	result.Revision = latest
-	if loaded, loadErr := config.Load(root, target); loadErr != nil {
-		result.GenerateError = loadErr.Error()
-	} else if generated, generateErr := config.Generate(loaded, true); generateErr != nil {
+	result.Status, result.Revision = "saved", latest
+	generated, generateErr, wiringErr := plan.generateTarget(cfg, wire)
+	result.Generated, result.Scaffolded, result.Removed = generated.Files, generated.Scaffolded, generated.Removed
+	if generateErr != nil {
 		result.GenerateError = generateErr.Error()
-	} else {
-		result.Generated = generated.Files
-		result.Scaffolded = generated.Scaffolded
-		result.Removed = generated.Removed
 	}
-	// 引用变了就同步应用侧的接线：接线是固定的三行，缺哪行补哪行。
-	if rootErr == nil && target == "robot" && !sameFsmNames(beforeNames, afterNames) {
-		if wiringErr := syncFsmWiring(root); wiringErr != nil {
-			result.GenerateError = "接线失败：" + wiringErr.Error()
-		}
+	if wiringErr != nil {
+		result.WiringError = wiringErr.Error()
 	}
-	// 界面连的是 robot 目标，改 robot 之后要让会话用上新配置。
-	if target == "robot" {
-		if reloadErr := a.Reload(); reloadErr != nil && result.GenerateError == "" {
-			result.GenerateError = reloadErr.Error()
-		}
+	if err := a.refreshDebugLocked(m, target); err != nil {
+		result.ReloadError = err.Error()
 	}
 	return result, nil
-}
-
-// sameFsmNames 比较两个状态机引用列表是否一样。
-func sameFsmNames(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
 }

@@ -64,7 +64,19 @@ ega sync v0.5.0                     # 同步指定版本
 ega sync --force                    # 忽略受管路径本地未提交修改，强制覆盖
 ```
 
-Windows 桌面端位于 `%USERPROFILE%\.ega\studio\ega-studio.exe`，在固件工程目录启动时会自动识别工程（可加 `--demo` 使用演示数据预览界面）。
+## Windows 桌面端
+
+安装后可从工程目录启动 Studio，或在「打开工程」中选择含 `egaproject.toml` 的目录。
+
+```powershell
+& "$env:USERPROFILE\.ega\studio\ega-studio.exe" --root . --demo
+```
+
+Studio 优先使用 `--root`，其次使用 `EGA_ROOT`。两者都未指定时，依次从工作目录和程序所在目录向上查找清单。显式路径或清单有误时，窗口会显示错误，可重新打开工程。可选参数 `--demo` 在启动时为默认 Competition 目标启用演示数据。
+
+- 编辑目标初始取 `[targets].default`。切换编辑目标保留当前调试连接。切换调试目标会断开连接并清空运行数据。
+- Competition 支持调试和状态机。Bench 支持设备和 DAQ 配置。默认目标为 Bench 时，可另选 Competition 目标进行调试。
+- 保存只生成当前目标。多个目标共用生成目录或生成会删除残留文件时，请先核对确认框中的影响范围。修改共享状态机后，其他引用它的目标需要单独重新生成。
 
 ## 工程诊断
 

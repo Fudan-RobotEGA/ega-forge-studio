@@ -232,8 +232,8 @@ if ($SkipFrontend -or $SkipGui) {
         }
 
         if (Test-Path -LiteralPath (Join-Path $stage "wails.json")) {
-            $null = Invoke-Tool "wails build" $stage "wails build -s -m -nosyncgomod -nocolour" {
-                & $script:wails build -s -m -nosyncgomod -nocolour
+            $null = Invoke-Tool "wails build" $stage "wails build -s -m -nosyncgomod -nocolour -ldflags `"-X main.Version=$script:version`"" {
+                & $script:wails build -s -m -nosyncgomod -nocolour -ldflags "-X main.Version=$script:version"
             }
             $guiStaged = Join-Path $stage "build/bin/ega-studio.exe"
             $guiTarget = Join-Path $root "build/bin/ega-studio-windows-amd64.exe"

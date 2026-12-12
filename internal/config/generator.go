@@ -42,6 +42,20 @@ func validationError(problems []Error) error {
 
 // Generate 写出该目标的全部生成文件。
 func Generate(config *Config, scaffold bool) (GenerateResult, error) {
+	return generate(config, scaffold, nil)
+}
+
+// GenerateWithCleanup 仅允许清理调用方已确认的文件，空列表表示不允许删除。
+// 交互式保存需要先展示影响范围，生成期间新增的文件不能沿用之前的确认。
+func GenerateWithCleanup(config *Config, scaffold bool, approved []string) (GenerateResult, error) {
+	allowed := make(map[string]bool, len(approved))
+	for _, file := range approved {
+		allowed[file] = true
+	}
+	return generate(config, scaffold, allowed)
+}
+
+func generate(config *Config, scaffold bool, allowed map[string]bool) (GenerateResult, error) {
 	if problems := Validate(config); len(problems) > 0 {
 		return GenerateResult{}, validationError(problems)
 	}
@@ -75,7 +89,7 @@ func Generate(config *Config, scaffold bool) (GenerateResult, error) {
 		}
 		scaffolded = append(scaffolded, fsmCreated...)
 	}
-	removed, err := removeStaleGenerated(config, files)
+	removed, err := removeStaleGenerated(config, files, allowed)
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -86,31 +100,78 @@ func Generate(config *Config, scaffold bool) (GenerateResult, error) {
 //
 // 生成目录是配置的投影：目录里留着上一版的头文件，它照样会进固件编译，
 // 配置说不用了、固件里还在。
-func removeStaleGenerated(config *Config, expected []GeneratedFile) ([]string, error) {
-	known := make(map[string]bool, len(expected))
+func removeStaleGenerated(config *Config, expected []GeneratedFile, allowed map[string]bool) ([]string, error) {
+	stale, err := staleGeneratedFiles(config, expected)
+	if err != nil {
+		return nil, err
+	}
+	// 先核对整批范围，再执行任何删除。CLI 直接生成时不需要交互确认。
+	if allowed != nil {
+		for _, path := range stale {
+			if !allowed[path] {
+				return nil, &ConfigError{Message: "清理范围已变化，未删除任何文件，请重新确认：" + path}
+			}
+		}
+	}
+	for i, path := range stale {
+		if err := os.Remove(path); err != nil {
+			return stale[:i], &ConfigError{Message: "删除残留生成文件失败: " + path}
+		}
+	}
+	return stale, nil
+}
+
+// StaleGeneratedFiles 预览本次生成会清理的文件，不修改磁盘。
+func StaleGeneratedFiles(cfg *Config) ([]string, error) {
+	expected := OutputFiles(cfg)
+	// 新建或修复 Markdown 时，磁盘上尚无有效图。按编辑后的引用补齐预期头文件。
+	if !cfg.IsBench() {
+		for _, name := range cfg.FsmNames() {
+			expected = append(expected, GeneratedFile{Path: filepath.Join(GeneratedDir(cfg), fsmHeaderName(name))})
+		}
+	}
+	return staleGeneratedFiles(cfg, expected)
+}
+
+func staleGeneratedFiles(config *Config, expected []GeneratedFile) ([]string, error) {
+	known := make(map[string]string, len(expected))
 	for _, file := range expected {
-		known[file.Path] = true
+		known[strings.ToLower(filepath.Base(file.Path))] = file.Path
 	}
 	dir := GeneratedDir(config)
 	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	removed := make([]string, 0, 2)
+	if err != nil {
+		return nil, err
+	}
+	var stale []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if known[path] {
-			continue
+		if want := known[strings.ToLower(entry.Name())]; want != "" {
+			if path == want {
+				continue
+			}
+			// 大小写不敏感的文件系统会沿用磁盘原名，不能把刚写入的头文件当成残留。
+			item, err := entry.Info()
+			if err != nil {
+				return nil, err
+			}
+			expectedInfo, err := os.Stat(want)
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+			if err == nil && os.SameFile(item, expectedInfo) {
+				continue
+			}
 		}
-		if err := os.Remove(path); err != nil {
-			return removed, &ConfigError{Message: "删除残留生成文件失败: " + path}
-		}
-		removed = append(removed, path)
+		stale = append(stale, path)
 	}
-	return removed, nil
+	return stale, nil
 }
 
 // CheckGenerated 比较生成文件与磁盘内容。
@@ -136,23 +197,11 @@ func CheckGenerated(config *Config) (GeneratedCheckResult, error) {
 		}
 		result.Files = append(result.Files, GeneratedFileStatus{Path: file.Path, Status: status})
 	}
-	known := make(map[string]bool, len(expected))
-	for _, file := range expected {
-		known[file.Path] = true
-	}
-	dir := GeneratedDir(config)
-	entries, err := os.ReadDir(dir)
+	stale, err := staleGeneratedFiles(config, expected)
 	if err != nil {
-		return result, nil
+		return result, err
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		if known[path] {
-			continue
-		}
+	for _, path := range stale {
 		result.Valid = false
 		result.Files = append(result.Files, GeneratedFileStatus{Path: path, Status: "stale"})
 	}

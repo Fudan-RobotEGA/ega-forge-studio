@@ -13,6 +13,7 @@ import {
   type VariableEntry
 } from "./api";
 import { chartView, resetChartRange } from "./chartView";
+import { askConfirm, confirmDiscard, resetEditors } from "./editors";
 
 declare const __BUILD_STAMP__: string;
 
@@ -106,12 +107,27 @@ const TRIM_CHUNK = 2000;
 
 export const project = ref<ProjectInfo>({
   root: "",
-  target: "robot",
-  version: "",
+  name: "",
+  type: "",
+  mcu: "",
+  forgeVersion: "",
+  studioVersion: "",
+  manifestVersion: 0,
+  minCli: "",
+  defaultTarget: "",
+  editTarget: "",
+  debugTarget: "",
+  targets: [],
+  loadError: "",
   schemaVersion: 0,
   configuredPort: "",
   configuredBaudrate: 115200
 });
+export const editTarget = computed(() => project.value.targets.find(target => target.name === project.value.editTarget));
+export const competitionTargets = computed(() => project.value.targets.filter(target => target.variant === "competition"));
+export const canEditFsm = computed(() => editTarget.value?.variant === "competition");
+export const busy = ref(false);
+export const projectError = ref("");
 export const debugInfo = ref<DebugInfo | null>(null);
 export const ports = ref<{ path: string }[]>([]);
 export const status = ref<Status>({ ...EMPTY_STATUS });
@@ -129,7 +145,6 @@ let configuredChannels: string[] = [];
 export function resetRuntimeChannels(): void {
   rawChannelKeys.clear();
   rawMessageIds.length = 0;
-  if (configuredChannels.length === 0) return;
   const current = channels.value;
   const same = current.length === configuredChannels.length && current.every((name, index) => name === configuredChannels[index]);
   if (same) return;
@@ -413,6 +428,7 @@ export function channelLabel(key: string): string {
 let lastStatusAt = 0;
 
 function handleEvent(event: SessionEvent): void {
+  if (!project.value.debugTarget) return;
   // 状态栏每帧刷新会触发整页重渲染，这里限制到 4 Hz；连接状态变化立即生效。
   if (event.status) {
     const now = performance.now();
@@ -504,22 +520,47 @@ export function clearSamples(): void {
 }
 
 /** 切换数据源时本地清空：采样、日志、运行时通道一起复位。 */
+let dataVersion = 0;
+
 export function resetData(): void {
+  dataVersion++;
+  emittedFramesTotal = 0;
+  framesSentRate.value = 0;
+  for (const key of Object.keys(inputs)) delete inputs[Number(key)];
+  for (const key of Object.keys(values)) delete values[Number(key)];
   clearSamples();
   clearMessages();
   resetRuntimeChannels();
+  chartView.selected = chartView.selected.filter(name => channels.value.includes(name));
   resetChartRange();
 }
 
 export async function refreshPorts(): Promise<void> {
+  if (!project.value.debugTarget) return;
+  const version = dataVersion;
   try {
-    ports.value = await backend.ports();
-    if (!selectedPort.value) {
-      selectedPort.value = ports.value[0]?.path ?? "";
+    const list = await backend.ports();
+    if (version !== dataVersion) return;
+    ports.value = list ?? [];
+    if (!ports.value.some(entry => entry.path === selectedPort.value)) {
+      selectedPort.value = ports.value.find(entry => entry.path === project.value.configuredPort)?.path ?? ports.value[0]?.path ?? "";
     }
   } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
+    if (version === dataVersion) showNotice(String(error), true);
   }
+}
+
+async function changeSource(action: () => Promise<void>): Promise<void> {
+  if (!project.value.debugTarget) return;
+  await runOperation(async () => {
+    try {
+      await action();
+      resetData();
+    } finally {
+      demoMode.value = await extra.demo();
+      status.value = await backend.status();
+    }
+  });
 }
 
 export async function connect(): Promise<void> {
@@ -527,51 +568,30 @@ export async function connect(): Promise<void> {
     showNotice("请先选择串口", true);
     return;
   }
-  try {
-    await backend.connect(selectedPort.value, baudrate.value);
-    // 新链路从零开始采样，上一路留下的样本不能混进同一条曲线。
-    resetData();
-    demoMode.value = false;
-    status.value = await backend.status();
-    showNotice(`已连接 ${selectedPort.value}`);
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  }
+  await changeSource(() => backend.connect(selectedPort.value, baudrate.value));
 }
 
 export async function disconnect(): Promise<void> {
-  try {
-    await backend.disconnect();
-    // 演示模式下「断开」会让后端一并关闭演示，这里同步回读避免开关状态不同步。
-    demoMode.value = await extra.demo();
-    status.value = await backend.status();
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  }
+  await changeSource(backend.disconnect);
 }
 
 export async function setDemo(enabled: boolean): Promise<void> {
-  try {
-    await extra.setDemo(enabled);
-    // 后端也会发 clear 事件，但清空不能依赖事件到达的时序：切换数据源先本地清一次。
-    resetData();
-    demoMode.value = enabled;
-    status.value = await backend.status();
-  } catch (error) {
-    showNotice(error instanceof Error ? error.message : String(error), true);
-  }
+  await changeSource(() => extra.setDemo(enabled));
 }
 
 export async function readVariable(entry: VariableEntry): Promise<void> {
+  if (!project.value.debugTarget || !status.value.connected || demoMode.value) return;
+  const version = dataVersion;
   try {
     const reply = await backend.readVariable(entry.ID);
-    values[entry.ID] = formatValue(reply.value);
+    if (version === dataVersion) values[entry.ID] = formatValue(reply.value);
   } catch (error) {
     showNotice(error instanceof Error ? error.message : String(error), true);
   }
 }
 
 export async function writeVariable(entry: VariableEntry): Promise<void> {
+  if (!project.value.debugTarget || !status.value.connected || demoMode.value || entry.Access === "read_only") return;
   const raw = (inputs[entry.ID] ?? "").trim();
   if (raw === "") {
     showNotice("请先填写目标值", true);
@@ -585,16 +605,102 @@ export async function writeVariable(entry: VariableEntry): Promise<void> {
   }
 }
 
-export async function loadProject(): Promise<void> {
-  project.value = await backend.project();
-  baudrate.value = project.value.configuredBaudrate || 115200;
-  variables.value = await backend.variables();
-  channels.value = await backend.telemetryFields();
+// 工程切换、目标切换和写操作共用一个入口。保存触发的 reload 在写操作结束后处理。
+let reloadPending = false;
+
+export async function runOperation(action: () => Promise<void>): Promise<void> {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await action();
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : String(error), true);
+  } finally {
+    busy.value = false;
+    if (reloadPending) {
+      reloadPending = false;
+      void refreshSession();
+    }
+  }
+}
+
+async function applyProject(info: ProjectInfo, refreshDebug: boolean): Promise<void> {
+  project.value = { ...info, targets: info.targets ?? [] };
+  projectError.value = info.loadError;
+  if (!refreshDebug) return;
+
+  configuredChannels = [];
+  resetData();
+  demoMode.value = false;
+  debugInfo.value = null;
+  variables.value = [];
+  selectedPort.value = "";
+  ports.value = [];
+  status.value = { ...EMPTY_STATUS };
+  baudrate.value = info.configuredBaudrate || 115200;
+  if (!info.debugTarget) return;
+  const [entries, fields, debug, current, demo] = await Promise.all([
+    backend.variables(), backend.telemetryFields(), extra.debugInfo(), backend.status(), extra.demo()
+  ]);
+  variables.value = entries ?? [];
+  channels.value = fields ?? [];
   configuredChannels = [...channels.value];
   assignColors(channels.value);
-  debugInfo.value = await extra.debugInfo();
-  status.value = await backend.status();
+  debugInfo.value = debug;
+  status.value = current;
+  demoMode.value = demo;
   await refreshPorts();
+}
+
+async function refreshSession(): Promise<void> {
+  if (busy.value) {
+    reloadPending = true;
+    return;
+  }
+  await runOperation(async () => applyProject(await backend.project(), true));
+}
+
+async function switchProject(action: string, read: () => Promise<ProjectInfo | null>, refreshDebug: boolean): Promise<void> {
+  await runOperation(async () => {
+    if (!await confirmDiscard(action)) return;
+    let info: ProjectInfo | null;
+    try {
+      info = await read();
+    } catch (error) {
+      projectError.value = String(error);
+      return;
+    }
+    if (!info) return;
+    resetEditors();
+    await applyProject(info, refreshDebug);
+  });
+}
+
+export function openProject(): Promise<void> {
+  return switchProject("打开工程", backend.openProject, true);
+}
+
+export function reloadProject(): Promise<void> {
+  return switchProject("重新加载工程", backend.reload, true);
+}
+
+export function switchEditTarget(event: Event): void {
+  const select = event.target as HTMLSelectElement;
+  const name = select.value;
+  select.value = project.value.editTarget;
+  if (name === select.value) return;
+  void switchProject("切换编辑目标", () => backend.setEditTarget(name), false);
+}
+
+export function switchDebugTarget(event: Event): void {
+  const select = event.target as HTMLSelectElement;
+  const name = select.value;
+  select.value = project.value.debugTarget;
+  if (name === select.value) return;
+  void runOperation(async () => {
+    if (status.value.connected && !await askConfirm("切换调试目标", "切换将断开当前连接，清空日志、曲线和变量缓存。", "切换")) return;
+    await applyProject(await backend.setDebugTarget(name), true);
+  });
 }
 
 export function start(): () => void {
@@ -603,9 +709,15 @@ export function start(): () => void {
   const rateTimer = window.setInterval(() => {
     sampleRate.value = rateCounter;
     rateCounter = 0;
+    if (!project.value.debugTarget) {
+      framesSentRate.value = 0;
+      return;
+    }
+    const version = dataVersion;
     void backend
       .emittedFrames()
       .then((total) => {
+        if (version !== dataVersion) return;
         framesSentRate.value = Math.max(0, total - emittedFramesTotal);
         emittedFramesTotal = total;
       })
@@ -614,22 +726,8 @@ export function start(): () => void {
       });
   }, 1000);
   const unsubscribeSession = onSessionEvent(handleEvent);
-  const unsubscribeReload = onReload(async () => {
-    try {
-      await loadProject();
-      showNotice("配置已重新加载");
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : String(error), true);
-    }
-  });
-  void (async () => {
-    try {
-      await loadProject();
-      demoMode.value = await extra.demo();
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : String(error), true);
-    }
-  })();
+  const unsubscribeReload = onReload(refreshSession);
+  void switchProject("载入工程", backend.project, true);
   return () => {
     window.clearInterval(rateTimer);
     unsubscribeSession();

@@ -31,7 +31,13 @@ type fsmWiringPatch struct {
 // 接线是固定的：三行缺哪行补哪行，已经在位的行一个字节都不动。
 //
 // 锚点找不到就整体放弃：宁可让用户手工加那三行，也不能把文件改坏。
-func planFsmWiring(root string) (fsmWiringPatch, error) {
+func planFsmWiring(cfg *config.Config) (fsmWiringPatch, error) {
+	root := cfg.Root
+	for _, file := range []string{config.FsmRobotHeader, config.FsmUpdateSource} {
+		if err := config.CheckProjectPath(root, file); err != nil {
+			return fsmWiringPatch{}, err
+		}
+	}
 	robot, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(config.FsmRobotHeader)))
 	if err != nil {
 		return fsmWiringPatch{}, errors.New("读取 " + config.FsmRobotHeader + " 失败: " + err.Error())
@@ -40,7 +46,31 @@ func planFsmWiring(root string) (fsmWiringPatch, error) {
 	if err != nil {
 		return fsmWiringPatch{}, errors.New("读取 " + config.FsmUpdateSource + " 失败: " + err.Error())
 	}
-	patchedRobot, err := patchRobotWiring(string(robot))
+	patchHeader := patchRobotWiring
+	if dir := config.GeneratedDir(cfg); filepath.Clean(dir) != filepath.Join(root, "app", "generated") {
+		// 自定义目录只接受源码中已经明确指向该目标的相对引用，不能猜测编译器的搜索路径。
+		rel, err := filepath.Rel(root, dir)
+		if err != nil {
+			return fsmWiringPatch{}, err
+		}
+		item := config.TargetManifest{Variant: cfg.ResolvedVariant(), GeneratedDir: filepath.ToSlash(rel)}
+		if err := config.CheckGeneratedIncludes(root, item); err != nil {
+			return fsmWiringPatch{}, err
+		}
+		if err := config.CheckScaffoldIncludes(root); err != nil {
+			return fsmWiringPatch{}, err
+		}
+		header, err := filepath.Rel(filepath.Join(root, "app"), filepath.Join(dir, "fsm_robots_generated.hpp"))
+		if err != nil {
+			return fsmWiringPatch{}, err
+		}
+		include := `#include "` + filepath.ToSlash(header) + `"`
+		if !fsmHasLine(string(robot), include) {
+			return fsmWiringPatch{}, errors.New("自定义生成目录的引用路径无法确认，请手动核对 " + config.FsmRobotHeader + " 中的 " + include)
+		}
+		patchHeader = patchRobotMembers
+	}
+	patchedRobot, err := patchHeader(string(robot))
 	if err != nil {
 		return fsmWiringPatch{}, err
 	}
@@ -79,12 +109,15 @@ func applyFsmWiring(root string, patch fsmWiringPatch) error {
 // syncFsmWiring 按配置的引用同步应用侧的三行接线。
 //
 // 必须在生成之后调用：生成会顺带补齐缺失的应用文件，接线才有地方插。
-func syncFsmWiring(root string) error {
-	patch, err := planFsmWiring(root)
+func syncFsmWiring(cfg *config.Config) error {
+	if cfg.IsBench() {
+		return errors.New("Bench 目标不支持状态机接线")
+	}
+	patch, err := planFsmWiring(cfg)
 	if err != nil {
 		return err
 	}
-	return applyFsmWiring(root, patch)
+	return applyFsmWiring(cfg.Root, patch)
 }
 
 // patchRobotWiring 维护 app/robot.hpp 里的两行接线。
@@ -102,6 +135,10 @@ func patchRobotWiring(text string) (string, error) {
 		}
 		text = inserted
 	}
+	return patchRobotMembers(text)
+}
+
+func patchRobotMembers(text string) (string, error) {
 	if fsmHasLine(text, config.FsmMembersMacro) {
 		return text, nil
 	}
@@ -121,18 +158,24 @@ func patchUpdateWiring(text string) (string, error) {
 	}
 	lines := strings.Split(text, "\n")
 	for index, line := range lines {
-		if !strings.Contains(line, "void update(") {
+		code, _, _ := strings.Cut(line, "//")
+		code = strings.TrimSpace(code)
+		if !strings.HasPrefix(code, "void update(") || strings.ContainsAny(code, ";}") {
 			continue
 		}
 		// 函数体的开括号紧跟在签名后面，可能同一行，也可能另起一行。
 		body := index
-		if !strings.Contains(line, "{") {
+		if !strings.HasSuffix(code, "{") {
 			body = -1
 			for scan := index + 1; scan < len(lines); scan++ {
-				if strings.TrimSpace(lines[scan]) == "{" {
-					body = scan
-					break
+				next, _, _ := strings.Cut(lines[scan], "//")
+				if strings.TrimSpace(next) == "" {
+					continue
 				}
+				if strings.TrimSpace(next) == "{" {
+					body = scan
+				}
+				break
 			}
 		}
 		if body < 0 {

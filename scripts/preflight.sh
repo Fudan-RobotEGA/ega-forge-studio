@@ -228,7 +228,7 @@ else
     cp -R "$ROOT/build/windows" "$stage/build/windows"
     ok "组装 .temp/studio 打包工程"
 
-    run_in "wails build" "$stage" "$WAILS" build -s -m -nosyncgomod -nocolour
+    run_in "wails build" "$stage" "$WAILS" build -s -m -nosyncgomod -nocolour -ldflags "-X main.Version=$VERSION"
     if [ -f "$stage/build/bin/ega-studio.exe" ]; then
         if cp -f "$stage/build/bin/ega-studio.exe" "$ROOT/build/bin/ega-studio-windows-amd64.exe"; then
             ok "输出 build/bin/ega-studio-windows-amd64.exe（$(wc -c < "$ROOT/build/bin/ega-studio-windows-amd64.exe" | tr -d ' ') 字节）"

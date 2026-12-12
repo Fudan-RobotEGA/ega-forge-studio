@@ -129,9 +129,13 @@ func FsmActionsPath(root, name string) string {
 	return filepath.Join(root, "app", FsmDirectory, name+"_actions.hpp")
 }
 
-// FsmGeneratedPath 返回某个状态机的生成头文件路径。
+func fsmHeaderName(name string) string {
+	return "fsm_" + name + "_generated.hpp"
+}
+
+// FsmGeneratedPath 返回默认 app/generated 目录中的状态机头文件路径。
 func FsmGeneratedPath(root, name string) string {
-	return filepath.Join(root, "app", "generated", "fsm_"+name+"_generated.hpp")
+	return filepath.Join(root, "app", "generated", fsmHeaderName(name))
 }
 
 // FsmNames 列出 config/fsm 下已有的状态机，按名字排序。

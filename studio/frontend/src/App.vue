@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { backend } from "./api";
+import { answerConfirm, confirmation, confirmDiscard, configDirty, editorVersion, fsmDirty, saveFeedback } from "./editors";
 import {
   applyTheme,
   buildStamp,
+  busy,
+  canEditFsm,
+  editTarget,
+  openProject,
+  projectError,
+  reloadProject,
+  runOperation,
   demoMode,
   notice,
   noticeError,
@@ -43,14 +51,24 @@ const THEME_SWATCH: Record<ThemeName, string> = {
 
 const activePage = ref<Page>("chart");
 const chartPage = ref<InstanceType<typeof ChartPage>>();
-const configPage = ref<InstanceType<typeof ConfigPage>>();
 const moreOpen = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const dialog = ref<{ title: string; body: string } | null>(null);
 
 let stopStudio: (() => void) | undefined;
 
+function pageDisabled(page: Page): boolean {
+  if (page === "fsm") return !canEditFsm.value;
+  if (page === "config" || page === "connection") return !project.value.targets.length;
+  return !project.value.debugTarget;
+}
+
+watch(project, () => {
+  if (pageDisabled(activePage.value)) activePage.value = "config";
+});
+
 function selectPage(page: Page): void {
+  if (busy.value || pageDisabled(page)) return;
   activePage.value = page;
   if (page === "chart") void chartPage.value?.refresh();
 }
@@ -72,19 +90,11 @@ function pickTheme(name: ThemeName): void {
   applyTheme(name);
 }
 
-async function reloadConfig(): Promise<void> {
+function quit(): void {
   closeMore();
-  try {
-    await backend.reload();
-    await configPage.value?.reloadFromDisk();
-  } catch (error) {
-    dialog.value = { title: "重新加载失败", body: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-async function quit(): Promise<void> {
-  closeMore();
-  await backend.quit();
+  void runOperation(async () => {
+    if (await confirmDiscard("退出 EGA-Studio")) await backend.quit();
+  });
 }
 
 function showHelp(): void {
@@ -112,8 +122,10 @@ function showAbout(): void {
   dialog.value = {
     title: "关于 EGA Forge Studio",
     body: [
-      `版本 ${project.value.version || "—"}`,
-      `目标 ${project.value.target} · schema ${project.value.schemaVersion || "—"}`,
+      `EGA-Studio ${project.value.studioVersion || "—"} · build ${buildStamp}`,
+      `EGA-Forge ${project.value.forgeVersion || "—"} · min_cli ${project.value.minCli || "—"}`,
+      `清单版本 ${project.value.manifestVersion || "—"} · 默认目标 ${project.value.defaultTarget || "—"}`,
+      `调试目标 ${project.value.debugTarget || "未选择"} · schema ${project.value.schemaVersion || "—"}`,
       "",
       "Go + Wails 桌面上位机",
       project.value.root || "未加载项目"
@@ -122,6 +134,14 @@ function showAbout(): void {
 }
 
 function onKeyDown(event: KeyboardEvent): void {
+  if (confirmation.value || saveFeedback.value) {
+    if (event.key === "Escape") {
+      answerConfirm(false);
+      saveFeedback.value = null;
+    }
+    return;
+  }
+  if (busy.value) return;
   if (event.key === "Escape") {
     moreOpen.value = false;
     if (dialog.value) {
@@ -165,26 +185,39 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell">
-    <nav class="nav">
+    <nav class="nav" :inert="busy">
       <button
         v-for="page in pages"
         :key="page.id"
         class="nav-item"
+        :disabled="pageDisabled(page.id)"
         :class="{ active: activePage === page.id }"
         @click="selectPage(page.id)"
-      >{{ page.label }}</button>
+      >{{ page.label }}{{ (page.id === "config" && configDirty) || (page.id === "fsm" && fsmDirty) ? "*" : "" }}</button>
       <div class="nav-foot">
         <button ref="moreButton" class="nav-more" @click.stop="toggleMore">⋯</button>
       </div>
     </nav>
 
-    <main class="content">
-      <LogPage v-if="activePage === 'log'" />
-      <ChartPage v-if="activePage === 'chart'" ref="chartPage" />
-      <VarsPage v-if="activePage === 'vars'" />
-      <ConnectionPage v-if="activePage === 'connection'" />
-      <ConfigPage v-if="activePage === 'config'" ref="configPage" />
-      <FsmPage v-if="activePage === 'fsm'" />
+    <main class="content" :inert="busy" :aria-busy="busy">
+      <section v-if="!project.targets.length" class="project-empty">
+        <h1>{{ busy ? "正在载入工程…" : "打开 EGA-Forge 工程" }}</h1>
+        <p>{{ projectError || "请选择包含 egaproject.toml 的工程根目录。" }}</p>
+        <button class="primary" :disabled="busy" @click="openProject">打开工程</button>
+      </section>
+      <template v-else>
+        <div v-if="projectError" class="config-banner error project-error">
+          <span>{{ projectError }}</span>
+          <button class="ghost" @click="openProject">打开工程</button>
+          <button class="ghost" @click="projectError = ''">关闭</button>
+        </div>
+        <LogPage v-if="activePage === 'log'" />
+        <ChartPage v-if="activePage === 'chart'" ref="chartPage" />
+        <VarsPage v-if="activePage === 'vars'" />
+        <ConnectionPage v-if="activePage === 'connection'" />
+        <ConfigPage v-if="activePage === 'config'" :key="editorVersion" />
+        <FsmPage v-if="activePage === 'fsm' && canEditFsm" :key="editorVersion" />
+      </template>
     </main>
 
     <footer class="statusbar">
@@ -193,7 +226,7 @@ onBeforeUnmount(() => {
       <span v-else>未连接</span>
       <span v-if="demoMode" class="badge demo">演示</span>
       <span class="spacer"></span>
-      <span class="muted">{{ project.target }} · v{{ project.version || "—" }} · schema {{ project.schemaVersion || "—" }} · build {{ buildStamp }}</span>
+      <span v-if="project.name" class="muted project-summary" :title="project.root">{{ project.name }} · 编辑 {{ editTarget?.name || "未选择" }} · 调试 {{ project.debugTarget || "未选择" }} · Forge {{ project.forgeVersion }}</span>
     </footer>
 
     <div v-if="moreOpen" class="menu-popup" :style="menuStyle" @click.stop>
@@ -203,7 +236,8 @@ onBeforeUnmount(() => {
         <span v-if="theme === entry.id" class="check">✓</span>
       </button>
       <div class="menu-title">操作</div>
-      <button @click="reloadConfig">重新加载配置</button>
+      <button @click="closeMore(); openProject()">打开工程</button>
+      <button @click="closeMore(); reloadProject()">重新加载工程</button>
       <button @click="showHelp">快捷键</button>
       <button @click="showAbout">关于</button>
       <button @click="quit">退出</button>
@@ -214,6 +248,18 @@ onBeforeUnmount(() => {
         <h3>{{ dialog.title }}</h3>
         <pre>{{ dialog.body }}</pre>
         <button class="primary" @click="dialog = null">关闭</button>
+      </div>
+    </div>
+
+    <div v-if="confirmation || saveFeedback" class="modal-mask" @click.self="answerConfirm(false); saveFeedback = null">
+      <div class="modal editor-message" role="dialog" aria-modal="true">
+        <h3>{{ confirmation?.title ?? saveFeedback?.title }}</h3>
+        <pre>{{ confirmation?.message ?? saveFeedback?.message }}</pre>
+        <div v-if="confirmation" class="form-row">
+          <button class="ghost" @click="answerConfirm(false)">取消</button>
+          <button class="primary" @click="answerConfirm(true)">{{ confirmation.confirmLabel }}</button>
+        </div>
+        <button v-else class="primary" @click="saveFeedback = null">关闭</button>
       </div>
     </div>
 

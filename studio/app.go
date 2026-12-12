@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,29 +24,27 @@ import (
 // varReadTimeout 是 GUI 读取变量的等待上限。
 const varReadTimeout = 5 * time.Second
 
-// ProjectInfo 是界面用的项目概要。
-type ProjectInfo struct {
-	Root               string `json:"root"`
-	Target             string `json:"target"`
-	Version            string `json:"version"`
-	SchemaVersion      int64  `json:"schemaVersion"`
-	ConfiguredPort     string `json:"configuredPort"`
-	ConfiguredBaudrate int    `json:"configuredBaudrate"`
-}
-
 // App 是绑定给前端的应用对象。
 type App struct {
-	ctx      context.Context
-	root     string
-	configMu sync.RWMutex
-	config   *config.Config
-	session  *session.Session
-	demo     atomic.Bool
-	demoStop chan struct{}
-	demoDone chan struct{}
-	demoMu   sync.Mutex
+	ctx context.Context
+	// opMu 保护工程、编辑写入和调试源的切换。会话回调与演示循环不能持有该锁。
+	opMu       sync.Mutex
+	root       string
+	manifest   *config.Manifest
+	editTarget string
+	editConfig *config.Config
+	editEpoch  uint64
+	loadError  string
+	launchRoot string
+	launchDemo bool
+	config     *config.Config
+	session    *session.Session
+	demo       atomic.Bool
+	demoStop   chan struct{}
+	demoDone   chan struct{}
 
 	// frameMu 保护 frames 缓冲；批量推送的节奏见 frameBatchInterval。
+	flushMu   sync.Mutex
 	frameMu   sync.Mutex
 	frames    []session.Frame
 	batchStop chan struct{}
@@ -67,8 +64,8 @@ type App struct {
 
 // NewApp 创建应用对象；demo 为 true 时启动即进入演示模式。
 func NewApp(demo bool) *App {
-	app := &App{}
-	app.demo.Store(demo)
+	app := &App{session: session.New(nil), launchDemo: demo}
+	app.session.Subscribe(app.emit)
 	return app
 }
 
@@ -76,35 +73,34 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	applyWindowGeometry(ctx)
 	a.trackWindowGeometry(ctx)
-	root, err := locateProject()
-	if err != nil {
-		runtime.LogError(ctx, err.Error())
-		fmt.Fprintln(os.Stderr, "EGA Forge Studio:", err.Error())
-		return
-	}
-	cfg, err := config.Load(root, "robot")
-	if err != nil {
-		runtime.LogError(ctx, err.Error())
-		fmt.Fprintln(os.Stderr, "EGA Forge Studio:", err.Error())
-		return
-	}
-	a.root = root
-	a.config = cfg
-	a.session = session.New(cfg)
-	a.session.Subscribe(a.emit)
 	a.startFrameBatcher()
-	if a.demo.Load() {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if a.loadError != "" {
+		return
+	}
+	root, err := locateProject(a.launchRoot)
+	if err == nil {
+		_, err = a.loadProjectLocked(root, false)
+	}
+	if err != nil {
+		a.root = root
+		a.loadError = err.Error()
+		runtime.LogError(ctx, a.loadError)
+		return
+	}
+	if a.launchDemo && a.config != nil {
 		a.startDemo()
 	}
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.persistWindowGeometry(ctx)
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	a.stopDemo()
+	_ = a.session.Disconnect()
 	a.stopFrameBatcher()
-	if a.session != nil {
-		_ = a.session.Disconnect()
-	}
 }
 
 const (
@@ -144,6 +140,8 @@ func (a *App) emit(event session.Event) {
 
 // flushFrames 把缓冲的帧合成一次事件推给前端；缓冲为空时什么也不做。
 func (a *App) flushFrames() {
+	a.flushMu.Lock()
+	defer a.flushMu.Unlock()
 	a.frameMu.Lock()
 	buffered := a.frames
 	a.frames = nil
@@ -156,6 +154,17 @@ func (a *App) flushFrames() {
 		Frames: buffered,
 		Status: a.status(),
 	})
+}
+
+// 切换调试源时丢弃尚未推送的批次。等正在推送的批次结束，再通知前端清空。
+func (a *App) clearFrames() {
+	a.flushMu.Lock()
+	a.frameMu.Lock()
+	a.frames = nil
+	a.framesSent.Store(0)
+	a.frameMu.Unlock()
+	a.flushMu.Unlock()
+	a.emit(session.Event{Kind: "clear", Status: a.status()})
 }
 
 // startFrameBatcher 按 frameBatchInterval 定时冲刷缓冲。
@@ -204,38 +213,12 @@ func (a *App) status() session.Status {
 	if a.demo.Load() {
 		return session.Status{Connected: true, Port: "demo", Baudrate: 115200}
 	}
-	if a.session == nil {
-		return session.Status{}
-	}
 	return a.session.Status()
-}
-
-// Reload 重新加载项目配置。
-func (a *App) Reload() error {
-	if a.root == "" {
-		return errors.New("项目根目录未初始化")
-	}
-	cfg, err := config.Load(a.root, "robot")
-	if err != nil {
-		return err
-	}
-	a.configMu.Lock()
-	a.config = cfg
-	a.configMu.Unlock()
-	if a.session != nil {
-		a.session.SetConfig(cfg)
-	}
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "reload")
-	}
-	return nil
 }
 
 // ---- 演示模式 ----
 
 func (a *App) startDemo() {
-	a.demoMu.Lock()
-	defer a.demoMu.Unlock()
 	a.demo.Store(true)
 	if a.demoStop != nil {
 		return
@@ -244,33 +227,24 @@ func (a *App) startDemo() {
 	done := make(chan struct{})
 	a.demoStop = stop
 	a.demoDone = done
-	go a.demoLoop(stop, done)
+	go a.demoLoop(a.config, stop, done)
 }
 
 // stopDemo 关闭演示循环并等它真正退出。循环可能在 stop 关闭的同一毫秒里
 // 已经进入推送，如果紧接着就发 clear，那一帧会排在 clear 之后，
 // 曲线被重新画出来，看起来像「关了演示数据还在」。
 func (a *App) stopDemo() {
-	a.demoMu.Lock()
-	defer a.demoMu.Unlock()
 	a.demo.Store(false)
 	if a.demoStop == nil {
 		return
 	}
 	close(a.demoStop)
 	a.demoStop = nil
-	done := a.demoDone
+	<-a.demoDone
 	a.demoDone = nil
-	if done == nil {
-		return
-	}
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-	}
 }
 
-func (a *App) demoLoop(stop, done chan struct{}) {
+func (a *App) demoLoop(cfg *config.Config, stop, done chan struct{}) {
 	defer close(done)
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -279,7 +253,6 @@ func (a *App) demoLoop(stop, done chan struct{}) {
 	logID := uint8(0x21)
 	rawID := uint8(0)
 	rawConfigured := false
-	cfg := a.configSnapshot()
 	if cfg != nil {
 		if id, err := cfg.DebugMessageID("telemetry"); err == nil {
 			telemetryID = id
@@ -379,16 +352,19 @@ func demoRawPayload(elapsed float64, tick int) []byte {
 
 // SetDemo 打开或关闭演示模式；切换数据源时先断开真实串口，再清空旧数据。
 func (a *App) SetDemo(enabled bool) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	if enabled {
-		if a.session != nil {
-			_ = a.session.Disconnect()
+		if _, err := a.requireSession(); err != nil {
+			return err
 		}
+		_ = a.session.Disconnect()
 		a.startDemo()
-		a.emit(session.Event{Kind: "clear", Status: a.status()})
+		a.clearFrames()
 		return nil
 	}
 	a.stopDemo()
-	a.emit(session.Event{Kind: "clear", Status: a.status()})
+	a.clearFrames()
 	return nil
 }
 
@@ -397,32 +373,8 @@ func (a *App) Demo() bool {
 	return a.demo.Load()
 }
 
-// locateProject 依次尝试当前目录与可执行文件所在目录，向上查找项目根。
-func locateProject() (string, error) {
-	candidates := make([]string, 0, 2)
-	if workingDirectory, err := os.Getwd(); err == nil {
-		candidates = append(candidates, workingDirectory)
-	}
-	if executable, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Dir(executable))
-	}
-	for _, candidate := range candidates {
-		if root, err := config.FindProjectRoot(candidate); err == nil {
-			return root, nil
-		}
-	}
-	return "", errors.New("未找到 EGA Forge 项目根目录；请在仓库目录内启动，或先运行 ega 完成初始化")
-}
-
-// configSnapshot 取当前配置指针，避免与 Reload 的写入并发。
-func (a *App) configSnapshot() *config.Config {
-	a.configMu.RLock()
-	defer a.configMu.RUnlock()
-	return a.config
-}
-
 func (a *App) requireConfig() (*config.Config, error) {
-	cfg := a.configSnapshot()
+	cfg := a.config
 	if cfg == nil {
 		return nil, errors.New("项目配置未加载")
 	}
@@ -430,50 +382,10 @@ func (a *App) requireConfig() (*config.Config, error) {
 }
 
 func (a *App) requireSession() (*session.Session, error) {
-	if a.session == nil {
-		return nil, errors.New("Debug 会话不可用")
+	if a.config == nil {
+		return nil, errors.New("请先选择竞赛调试目标")
 	}
 	return a.session, nil
-}
-
-// Project 返回项目概要。
-func (a *App) Project() (ProjectInfo, error) {
-	cfg, err := a.requireConfig()
-	if err != nil {
-		return ProjectInfo{}, err
-	}
-	info := ProjectInfo{Root: a.root, Target: cfg.Target, Version: readVersion(a.root), ConfiguredBaudrate: 115200}
-	if schema, ok := cfg.Values.Get("schema_version"); ok {
-		switch value := schema.(type) {
-		case int64:
-			info.SchemaVersion = value
-		case float64:
-			info.SchemaVersion = int64(value)
-		}
-	}
-	host := cfg.Host()
-	if port, ok := host.Get("port"); ok {
-		if text, isString := port.(string); isString {
-			info.ConfiguredPort = text
-		}
-	}
-	if baudrate, ok := host.Get("baudrate"); ok {
-		switch value := baudrate.(type) {
-		case int64:
-			info.ConfiguredBaudrate = int(value)
-		case float64:
-			info.ConfiguredBaudrate = int(value)
-		}
-	}
-	return info, nil
-}
-
-func readVersion(root string) string {
-	contents, err := os.ReadFile(filepath.Join(root, "VERSION"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(contents))
 }
 
 // Ports 返回可用串口。
@@ -483,26 +395,26 @@ func (a *App) Ports() ([]transport.PortInfo, error) {
 
 // Status 返回当前会话状态。
 func (a *App) Status() (session.Status, error) {
-	if a.session == nil {
-		return session.Status{}, errors.New("Debug 会话不可用")
-	}
 	return a.status(), nil
 }
 
 // Connect 打开 Debug 串口。
 func (a *App) Connect(port string, baudrate int) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	debugSession, err := a.requireSession()
 	if err != nil {
 		return err
 	}
-	// 从演示模式切到真实串口：先停演示再清空，避免演示样本混进真实曲线。
-	if a.demo.Load() {
-		a.stopDemo()
-		a.emit(session.Event{Kind: "clear", Status: a.status()})
-	}
 	if strings.TrimSpace(port) == "" {
 		return errors.New("请选择串口")
 	}
+	// 旧串口或演示循环完全退出后再启用下一条数据源。
+	a.stopDemo()
+	if err := debugSession.Disconnect(); err != nil {
+		return err
+	}
+	a.clearFrames()
 	if baudrate <= 0 {
 		baudrate = 115200
 	}
@@ -511,21 +423,22 @@ func (a *App) Connect(port string, baudrate int) error {
 
 // Disconnect 关闭 Debug 串口；演示模式下等价于关闭演示。
 func (a *App) Disconnect() error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	debugSession, err := a.requireSession()
 	if err != nil {
 		return err
 	}
-	// 演示模式没有真实串口，若只清链接，演示事件会立刻把状态刷回已连接。
-	if a.demo.Load() {
-		a.stopDemo()
-		a.emit(session.Event{Kind: "clear", Status: a.status()})
-		return nil
-	}
-	return debugSession.Disconnect()
+	a.stopDemo()
+	err = debugSession.Disconnect()
+	a.clearFrames()
+	return err
 }
 
 // Variables 返回配置声明的变量表。
 func (a *App) Variables() ([]config.VariableEntry, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	cfg, err := a.requireConfig()
 	if err != nil {
 		return nil, err
@@ -535,6 +448,8 @@ func (a *App) Variables() ([]config.VariableEntry, error) {
 
 // TelemetryFields 返回遥测字段名，供图表通道选择。
 func (a *App) TelemetryFields() ([]string, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	cfg, err := a.requireConfig()
 	if err != nil {
 		return nil, err
@@ -549,6 +464,8 @@ func (a *App) TelemetryFields() ([]string, error) {
 
 // ReadVariable 读取一个 VarTable 变量。
 func (a *App) ReadVariable(id int) (session.VarRead, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	if id < 1 || id > 0xff {
 		return session.VarRead{}, errors.New("变量 ID 必须是 0x01 到 0xff 的整数")
 	}
@@ -561,6 +478,8 @@ func (a *App) ReadVariable(id int) (session.VarRead, error) {
 
 // WriteVariable 写入一个 VarTable 变量，值按配置声明的类型解析。
 func (a *App) WriteVariable(id int, rawValue string) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	if id < 1 || id > 0xff {
 		return errors.New("变量 ID 必须是 0x01 到 0xff 的整数")
 	}
@@ -589,6 +508,8 @@ func (a *App) WriteVariable(id int, rawValue string) error {
 
 // Send 发送一条原始 Debug 消息。
 func (a *App) Send(id int, encoding string, payload string) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	if id < 0 || id > 0xff {
 		return errors.New("消息 ID 必须是 0x00 到 0xff")
 	}
@@ -654,6 +575,8 @@ type DebugInfo struct {
 
 // DebugInfo 返回 Debug 配置摘要。
 func (a *App) DebugInfo() (DebugInfo, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
 	cfg, err := a.requireConfig()
 	if err != nil {
 		return DebugInfo{}, err

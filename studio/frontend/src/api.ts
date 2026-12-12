@@ -1,10 +1,29 @@
 // Wails 在运行时把 Go 绑定的方法挂到 window.go.main.App，把事件 API 挂到 window.runtime。
 // 这里做一层薄封装，避免依赖构建期生成的 wailsjs 绑定模块。
 
+export interface TargetInfo {
+  name: string;
+  variant: "competition" | "bench";
+  config: string;
+  generatedDir: string;
+  preset: string;
+  debugPreset: string;
+}
+
 export interface ProjectInfo {
   root: string;
-  target: string;
-  version: string;
+  name: string;
+  type: "forge" | "robot" | "";
+  mcu: string;
+  forgeVersion: string;
+  studioVersion: string;
+  manifestVersion: number;
+  minCli: string;
+  defaultTarget: string;
+  editTarget: string;
+  debugTarget: string;
+  targets: TargetInfo[];
+  loadError: string;
   schemaVersion: number;
   configuredPort: string;
   configuredBaudrate: number;
@@ -106,7 +125,10 @@ export const backend = {
   send: (id: number, encoding: string, payload: string) => call<void>("Send", id, encoding, payload),
   telemetryFields: () => call<string[]>("TelemetryFields"),
   emittedFrames: () => call<number>("EmittedFrames"),
-  reload: () => call<void>("Reload"),
+  openProject: () => call<ProjectInfo | null>("OpenProject"),
+  reload: () => call<ProjectInfo>("Reload"),
+  setEditTarget: (target: string) => call<ProjectInfo>("SetEditTarget", target),
+  setDebugTarget: (target: string) => call<ProjectInfo>("SetDebugTarget", target),
   quit: () => call<void>("Quit"),
   saveText: (defaultName: string, contents: string) => call<string>("SaveText", defaultName, contents)
 };
@@ -171,6 +193,7 @@ export interface ConfigProblem {
 }
 
 export interface ConfigDocumentSnapshot {
+  mapping: string;
   path: string;
   target: string;
   revision: string;
@@ -192,23 +215,31 @@ export interface ConfigEdit {
   value?: unknown;
 }
 
-export interface ConfigSaveResult {
-  status: "saved" | "invalid" | "conflict";
+export interface SaveResult {
+  status: "saved" | "invalid" | "conflict" | "confirm";
+  warnings: string[] | null;
+  confirmation: string;
+  generateError: string;
+  wiringError: string;
+  generated: string[] | null;
+}
+
+export interface ConfigSaveResult extends SaveResult {
   revision: string;
   text: string;
   problems: ConfigProblem[] | null;
   parseError: string;
-  generated: string[] | null;
   scaffolded: string[] | null;
   removed: string[] | null;
-  generateError: string;
+  reloadError: string;
 }
 
 export const configApi = {
   document: (target: string) => call<ConfigDocumentSnapshot>("ConfigDocument", target),
-  preview: (target: string, edits: ConfigEdit[]) => call<ConfigPreview>("PreviewConfig", target, edits),
-  save: (target: string, revision: string, edits: ConfigEdit[]) =>
-    call<ConfigSaveResult>("SaveConfig", target, revision, edits)
+  preview: (target: string, mapping: string, edits: ConfigEdit[]) =>
+    call<ConfigPreview>("PreviewConfig", target, mapping, edits),
+  save: (target: string, mapping: string, revision: string, edits: ConfigEdit[], confirmation: string) =>
+    call<ConfigSaveResult>("SaveConfig", target, mapping, revision, edits, confirmation)
 };
 
 /** 状态机：配置文件是纯文本 Mermaid，界面只做文本 + 预览 + 只读摘要。 */
@@ -248,19 +279,33 @@ export interface FsmSummary {
 }
 
 export interface FsmFileView {
+  revision: string;
   name: string;
   path: string;
   text: string;
   summary: FsmSummary;
 }
 
+export interface FsmFileList {
+  files: FsmFileInfo[] | null;
+  mapping: string;
+  revision: string;
+}
+
+export interface FsmSaveResult extends SaveResult {
+  affectedTargets: string[] | null;
+  message: string;
+}
+
 export const fsmApi = {
-  files: () => call<FsmFileInfo[]>("FsmFiles"),
+  files: (target: string) => call<FsmFileList>("FsmFiles", target),
   candidates: () => call<string[]>("FsmCandidates"),
   read: (name: string) => call<FsmFileView>("FsmRead", name),
   analyze: (name: string, text: string) => call<FsmSummary>("FsmAnalyze", name, text),
-  save: (name: string, text: string) => call<FsmFileView>("FsmSave", name, text),
-  create: (name: string) => call<FsmFileView>("FsmCreate", name),
-  setReferenced: (name: string, referenced: boolean) =>
-    call<FsmFileInfo[]>("FsmSetReferenced", name, referenced)
+  save: (target: string, mapping: string, name: string, revision: string, text: string, confirmation: string) =>
+    call<FsmSaveResult>("FsmSave", target, mapping, name, revision, text, confirmation),
+  create: (target: string, mapping: string, name: string, revision: string, confirmation: string) =>
+    call<FsmSaveResult>("FsmCreate", target, mapping, name, revision, confirmation),
+  setReferenced: (target: string, mapping: string, name: string, revision: string, referenced: boolean, confirmation: string) =>
+    call<FsmSaveResult>("FsmSetReferenced", target, mapping, name, revision, referenced, confirmation)
 };
