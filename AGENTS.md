@@ -14,7 +14,7 @@
 
 本项目是 EGA-Forge 上位机源码仓库（Go module：`egaforge/studio`，Go 1.26+），同时包含命令行工具 **EGA-CLI**（`ega`）与桌面端 **EGA-Studio**（`ega-studio`，Wails v2 + Vue 3 + TypeScript + Vite）：
 
-- `cmd/ega/`：CLI 可执行程序入口，保留 `main.Version` 构建参数注入，产物为 Windows `ega.exe` / Linux `ega`。
+- `cmd/ega/`：CLI 可执行程序入口，保留 `main.Version` 构建参数注入，定位为 Windows / Linux / macOS 三平台通用（产物为 `ega-windows-amd64.exe`、`ega-linux-amd64`、`ega-darwin-arm64`）。
 - `internal/cli/`：Cobra 根命令装配与执行，`commands/` 存放子命令，`utils/` 存放共用辅助逻辑。
 - `internal/{bench,config,daq,protocol,session,transport}/`：CLI 与桌面端共享核心逻辑。
 - `studio/`：Wails 桌面端 Go 代码（`main.App` 绑定与 `//go:embed all:frontend/dist`）及前端 `studio/frontend/`，产物为 `ega-studio.exe`。
@@ -36,8 +36,8 @@
 3. **配置与设备表一致性**
    - `EGA-CLI` 以固件工程根目录 `egaproject.toml` 为单一事实来源驱动项目定位、`min_cli` 版本校验、`[targets]` + `variant` 配置/生成/构建以及 `[sync]` 受管路径同步（Fail Fast，不兼容无 `egaproject.toml` 的旧工程）。
    - 修改配置 schema、设备型号、状态机或生成器逻辑时，需同步检查 `internal/config/`、前端配置模型/组件（`studio/frontend/src/`）与 `testdata/config/` 的一致性。
-4. **跨平台兼容性（Windows + Linux，兼顾后续 macOS）**
-   - `cmd/ega/` 与 `internal/` 必须始终保证 **Windows** 与 **Linux amd64（`CGO_ENABLED=0`）** 可正常编译，同时避免引入阻碍后续 **macOS（`darwin`）** 适配的写法。
+4. **跨平台兼容性（Windows + Linux + macOS 三平台通用）**
+   - `cmd/ega/` 与 `internal/` 必须始终保证 **Windows amd64**、**Linux amd64** 与 **macOS arm64**（均使用 `CGO_ENABLED=0`）三平台均可正常编译与运行。
    - 路径拼接统一使用 `path/filepath`，不硬编码 `\` 或盘符假设；OS 专属实现必须通过构建标签或文件后缀（`_windows.go`、`_unix.go` / `_linux.go` / `_darwin.go`）隔离。
 
 ## 三、测试结构与测试数据规则
@@ -54,7 +54,7 @@
 
 - 运行 Go / npm / Vite / Wails 命令前，将临时目录与缓存统一指向 `.temp/`，避免污染系统目录或仓库根目录。
 - 保留 `studio/frontend/dist/.gitkeep`（源码检出时 `go:embed` 依赖该目录）；不要往跟踪目录写入构建产物、前端 `dist`、`wailsjs` 或 `.syso`。
-- 修改完代码后，直接将最新编译产物输出到 `build/bin/` 并覆盖已有产物（如 `build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`、`build/bin/ega-studio-windows-amd64.exe`）作为标准行为，确保本地验证拿到最新二进制；`build/bin/` 已被 Git 忽略。
+- 修改完代码后，直接将最新编译产物输出到 `build/bin/` 并覆盖已有产物（如 `build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`、`build/bin/ega-darwin-arm64`、`build/bin/ega-studio-windows-amd64.exe`）作为标准行为，确保本地验证拿到最新二进制；`build/bin/` 已被 Git 忽略。
 - Wails 桌面端构建必须在 `.temp/studio/` 中 staging 后执行，再拷贝 `ega-studio.exe`（或 `ega-studio-windows-amd64.exe`）到 `build/bin/`（避免污染源码树）。
 - 遵循 `.gitattributes`：除 `*.cmd` 为 CRLF 外，所有源码、配置、文档、脚本及 `testdata/**` 统一使用 **LF** 换行符。
 
@@ -75,7 +75,7 @@ New-Item -ItemType Directory -Force $tmp, $env:GOCACHE, $env:npm_config_cache, '
 
 | 改动范围 | 必跑验证 |
 | --- | --- |
-| `cmd/**`、`internal/**`、`tests/**`、`testdata/**` | 1. `gofmt -l` 检查改动 Go 文件<br>2. `go vet ./...`<br>3. `go test`（至少跑受影响包；跨模块改动跑 `./...`）<br>4. 编译校验：Windows CLI 与 Linux amd64 CLI（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`）均需编过，并将对应产物直接输出覆盖到 `build/bin/`（如 `build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`）；涉及 OS 适配代码时可追加 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o build/bin/ega-darwin-arm64 ./cmd/ega` |
+| `cmd/**`、`internal/**`、`tests/**`、`testdata/**` | 1. `gofmt -l` 检查改动 Go 文件<br>2. `go vet ./...`<br>3. `go test`（至少跑受影响包；跨模块改动跑 `./...`）<br>4. 三平台编译校验：Windows amd64（`GOOS=windows GOARCH=amd64 CGO_ENABLED=0`）、Linux amd64（`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`）与 macOS arm64（`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`）CLI 均需编过，并将对应产物直接输出覆盖到 `build/bin/`（`build/bin/ega-windows-amd64.exe`、`build/bin/ega-linux-amd64`、`build/bin/ega-darwin-arm64`） |
 | `studio/frontend/**` | `npm --prefix studio/frontend run build`（包含 `vue-tsc --noEmit` 与 Vite 构建） |
 | `studio/*.go`、`studio/wails.json`、`build/windows/*` | 1. `gofmt -l` + `go vet ./studio` + `go test ./studio`<br>2. 改动绑定/窗口/打包配置时，按 `README.md` 在 `.temp/studio/` 执行 `wails build` 验证打包 |
 | `go.mod` / `go.sum` | 额外执行 `go mod verify` |
