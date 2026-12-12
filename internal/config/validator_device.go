@@ -241,6 +241,10 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 		}
 	}
 
+	// 自定义设备的协议由用户自己实现，有些协议（例如 EC 系列电机）控制与反馈
+	// 共用一个标识符，所以只有它允许自己的 tx_id 与 rx_id 相同；跨设备仍然算冲突。
+	allowSharedID := deviceType == "custom"
+
 	register := func(id any, field string) {
 		if port == "" {
 			return
@@ -253,11 +257,15 @@ func checkDevice(errors *[]Error, name string, device *Map, usedIDs map[string]s
 			return
 		}
 		key := port + ":" + itod(value)
-		if previous, exists := usedIDs[key]; exists {
-			add(errors, label+"."+field, "与 "+previous+" 冲突")
-		} else {
+		previous, exists := usedIDs[key]
+		if !exists {
 			usedIDs[key] = label + "." + field
+			return
 		}
+		if allowSharedID && strings.HasPrefix(previous, label+".") {
+			return
+		}
+		add(errors, label+"."+field, "与 "+previous+" 冲突")
 	}
 
 	if device.Has("tx_id") {

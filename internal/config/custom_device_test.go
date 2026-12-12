@@ -140,6 +140,97 @@ devices:
 	}
 }
 
+// 有些协议（例如 EC 系列电机）控制与反馈共用一个标识符，只有自定义设备允许
+// 自己的 tx_id 与 rx_id 相同；跨设备与其它设备类型仍然按冲突处理。
+func TestValidateCustomDeviceSharedCanID(t *testing.T) {
+	source := `schema_version: 1
+devices:
+  ec_a2806:
+    type: custom
+    port: can1
+    tx_id: 0x001
+    rx_id: 0x001
+    safety:
+      timeout_ms: 500
+      on_offline: stop
+`
+	messages := validateSources(t, source)
+	for path, message := range messages {
+		if strings.HasPrefix(path, "devices.") {
+			t.Errorf("%s 不应报错: %s", path, message)
+		}
+	}
+}
+
+func TestValidateSharedCanIDStillGuardsConflicts(t *testing.T) {
+	cases := []struct {
+		name    string
+		source  string
+		path    string
+		message string
+	}{
+		{
+			name: "自定义设备之间仍然冲突",
+			source: `schema_version: 1
+devices:
+  first:
+    type: custom
+    port: can1
+    tx_id: 0x001
+    rx_id: 0x001
+  second:
+    type: custom
+    port: can1
+    tx_id: 0x001
+    rx_id: 0x001
+`,
+			path:    "devices.second.tx_id",
+			message: "与 devices.first.tx_id 冲突",
+		},
+		{
+			name: "自定义设备与其它设备仍然冲突",
+			source: `schema_version: 1
+devices:
+  dm00:
+    type: dm_motor
+    port: can2
+    tx_id: 0x01
+    rx_id: 0x11
+    model: dm4340p
+  ec_a2806:
+    type: custom
+    port: can2
+    tx_id: 0x01
+    rx_id: 0x01
+`,
+			path:    "devices.ec_a2806.tx_id",
+			message: "与 devices.dm00.tx_id 冲突",
+		},
+		{
+			name: "非自定义设备不能收发同 ID",
+			source: `schema_version: 1
+devices:
+  dm00:
+    type: dm_motor
+    port: can2
+    tx_id: 0x01
+    rx_id: 0x01
+    model: dm4340p
+`,
+			path:    "devices.dm00.rx_id",
+			message: "与 devices.dm00.tx_id 冲突",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			messages := validateSources(t, testCase.source)
+			if messages[testCase.path] != testCase.message {
+				t.Errorf("%s 报错不符: %q", testCase.path, messages[testCase.path])
+			}
+		})
+	}
+}
+
 func renderCustom(t *testing.T) *Config {
 	t.Helper()
 	loaded, err := Parse(".", "x.yaml", "robot", []byte(customDeviceSource))
