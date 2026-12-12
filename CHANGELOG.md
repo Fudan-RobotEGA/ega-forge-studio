@@ -2,6 +2,13 @@
 
 本文件记录 EGA-Forge Studio（`EGA-CLI` 与 `EGA-Studio`）的独立发布变更。
 
+## 0.6.4
+
+- EGA-Studio 全面适配 `egaproject.toml` 多目标与 `variant` 声明式架构：支持以 `--root`、`EGA_ROOT` 或向上查找定位工程（检测旧版工程并引导迁移），拆分「编辑目标」与「调试目标」，按 `competition` / `bench` 自适应启用配置、状态机与调试页；共享 `internal/config` 目标校验、生成目录安全检查与状态机接线逻辑，保存与生成前确认影响范围，切换编辑目标保留调试连接与数据。
+- 新增 `ega studio` 启动命令：从当前工作目录启动 EGA-Studio 桌面端并立即返回终端，支持 `--root` 与 `--demo`，优先启动同目录可执行文件并回退查找 `$EGA_HOME/studio/ega-studio.exe`。
+- 新增 Studio 只读「工程诊断」页面（`Ctrl+7` 或点击状态栏工程名）：与 CLI 共享 `internal/doctor`、`internal/update`、`internal/probe` 核心探测与版本缓存逻辑，展示本机开发环境、全目标配置与代码一致性、同步路径状态及 Studio / CLI / Forge 版本检查；支持对打开失败的目录单独诊断且保留原工程会话，并可直接跳转至对应目标的配置或状态机页面。
+- 优化诊断与同步体验：Bench 目标在生成目录缺失或为空时按需跳过代码一致性检查（已有产物仍完整校验）；`ega sync` 保留上游 Git 失败时的真实报错信息；统一 CLI、Studio 与文档中的同步路径及状态文案，去除直译腔表述。
+
 ## 0.6.3
 
 - 新增 `ega migrate` 旧版工程（0.3.x / 0.4.x）迁移与验证命令：支持 `--dry-run` 预览、`--to` 指定目标版本、`--yes`、`--force`、`--no-backup` 与 `--build` 编译验证；自动识别旧版工程并生成 `egaproject.toml`（将旧 `config/targets/test.yaml` 自动对齐重命名为 `bench.yaml`）、清理旧框架残留、同步新版框架文件、精确改写业务源码行首 `#include "_ega/..."`、创建本地 Git 回滚标签 `pre-migrate-*`，并在迁移后自动运行 `ega doctor` 验证。
