@@ -17,10 +17,12 @@ func Execute(version string) int {
 	settings := &utils.Options{}
 	root := newRootCommand(settings, version)
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
-		// doctor 及其 PATH 版本探测保持只读。
-		if cmd.Name() != "doctor" && cmd.Name() != "version" {
-			utils.CleanupOldExecutable()
+		// doctor、version 及后台版本检查保持只读。
+		switch cmd.Name() {
+		case "doctor", "version", "__check-update":
+			return
 		}
+		utils.CleanupOldExecutable()
 	}
 	executed, err := root.ExecuteC()
 	if err != nil {
@@ -31,26 +33,27 @@ func Execute(version string) int {
 	return 0
 }
 
-// checkForUpdateAfterCommand 在命令正常结束后检查新版本；检查是提示性的，失败即忽略。
+// checkForUpdateAfterCommand 在命令正常结束后只读本地缓存输出更新提示，
+// 缓存过期时拉起脱离后台进程异步刷新，前台零阻塞。
 func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command) {
 	if settings.SkipUpdateCheck || os.Getenv("EGA_NO_UPDATE_CHECK") == "1" {
 		return
 	}
-	// 输出被重定向时没人看到提示（CI、脚本、GUI 采集日志），不值得为它等网络。
+	// 输出被重定向时没人看到提示（CI、脚本、GUI 采集日志），不触发提示与后台刷新。
 	if !utils.StdoutIsTTY() {
 		return
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "sync", "update", "help", "completion", "doctor":
+		case "sync", "update", "migrate", "help", "completion", "doctor", "version", "__check-update":
 			return
 		}
 	}
-	root, err := utils.ProjectRoot(settings)
-	if err != nil {
-		return
-	}
-	commands.CheckForUpdate(root)
+	root, _ := utils.ProjectRoot(settings)
+	commands.NotifyAndRefreshUpdates(commands.UpdateCheckOptions{
+		CLIVersion:  settings.CLIVersion,
+		ProjectRoot: root,
+	})
 }
 
 func newRootCommand(settings *utils.Options, version string) *cobra.Command {
@@ -70,6 +73,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		commands.NewVersionCommand(version),
 		commands.NewUpdateCommand(version),
 		commands.NewSyncCommand(settings),
+		commands.NewMigrateCommand(settings),
 		commands.NewConfigCommand(settings),
 		commands.NewDeviceCommand(settings),
 		commands.NewDebugCommand(settings),
@@ -77,6 +81,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		commands.NewBenchCommand(settings, version),
 		commands.NewFirmwareCommand(settings),
 		commands.NewDoctorCommand(settings),
+		commands.NewBackgroundUpdateCheckCommand(),
 	)
 	root.InitDefaultHelpCmd()
 	root.SetUsageTemplate(strings.ReplaceAll(root.UsageTemplate(),

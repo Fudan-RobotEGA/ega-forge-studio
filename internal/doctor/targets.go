@@ -65,14 +65,7 @@ func (r *Report) checkTargets(m *config.Manifest, presets *cmake.Presets) []targ
 				r.preset(presets, t.TargetManifest, "debug_preset", t.DebugPreset)
 			}
 		}
-		hasError := false
-		for _, c := range r.Checks[before:] {
-			if c.Status == Error {
-				hasError = true
-				break
-			}
-		}
-		if !hasError {
+		if before == len(r.Checks) {
 			r.add("targets", OK, "target.valid", name, file, VariantLabel(t.TargetManifest)+"，构建预设 "+t.Preset, "")
 		}
 		targets = append(targets, t)

@@ -102,6 +102,9 @@ func runSelfUpdateWithDependencies(cmd *cobra.Command, req selfUpdateRequest, de
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(req.Requested) == "" {
+		RecordCLILatestVersion(egaHome, tag)
+	}
 	studioAsset, studioSupported := utils.SelfUpdateStudioAsset(deps.goos, deps.goarch)
 	studioTarget := filepath.Join(egaHome, "studio", "ega-studio.exe")
 	studioVersionPath := filepath.Join(egaHome, "studio", "VERSION")

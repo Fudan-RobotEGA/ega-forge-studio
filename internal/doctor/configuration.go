@@ -37,6 +37,9 @@ func (r *Report) configuration(m *config.Manifest, t target) {
 	} else {
 		r.generated(cfg, t.GeneratedDir, generate)
 	}
+	if !cfg.IsBench() {
+		r.checkRobotSafetyInterface(t.Name)
+	}
 	if cfg.IsBench() {
 		r.add("code", Skip, "fsm.skipped", t.Name, "", "Bench 数据采集固件不使用状态机", "")
 	} else if len(cfg.FsmNames()) > 0 {
@@ -69,6 +72,21 @@ func (r *Report) relative(file string) string {
 		return file
 	}
 	return filepath.ToSlash(rel)
+}
+
+// checkRobotSafetyInterface 检查竞赛固件的 app/robot.hpp 是否具备 v0.3.1+ 生成代码所需的安全接口声明。
+func (r *Report) checkRobotSafetyInterface(targetName string) {
+	robotPath := filepath.Join(r.Root, filepath.FromSlash(config.FsmRobotHeader))
+	data, err := os.ReadFile(robotPath)
+	if err != nil {
+		return
+	}
+	text := string(data)
+	if !strings.Contains(text, "safety_output") || !strings.Contains(text, "output_allowed") {
+		r.add("code", Error, "robot.safety_missing", targetName, config.FsmRobotHeader,
+			"app/robot.hpp 缺少 v0.3.1+ 安全接口声明（FaultState / safety_output / output_allowed 等），与新版生成代码不兼容",
+			"对照 EGA-Forge v0.5.0 的 app/robot.hpp 补齐安全状态与方法声明后再编译")
+	}
 }
 
 func (r *Report) generated(cfg *config.Config, dir, hint string) {

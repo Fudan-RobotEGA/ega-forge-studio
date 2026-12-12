@@ -62,6 +62,8 @@ ega --help                          # 查看全部子命令
 ega sync                            # 同步最新稳定版本到受管路径
 ega sync v0.5.0                     # 同步指定版本
 ega sync --force                    # 忽略受管路径本地未提交修改，强制覆盖
+ega migrate --dry-run               # 预览旧版工程（0.3.x / 0.4.x）迁移方案
+ega migrate                         # 迁移旧版工程到 egaproject.toml 结构并自动诊断验证
 ```
 
 ## Windows 桌面端

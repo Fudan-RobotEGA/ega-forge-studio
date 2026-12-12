@@ -2,9 +2,7 @@ package commands
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,48 +254,49 @@ func TestSyncRejectsForgeTemplateRepo(t *testing.T) {
 
 func TestCheckForUpdateUsesManifestVersionAndCaches(t *testing.T) {
 	project, _ := newSyncFixture(t, config.ProjectTypeRobot, nil)
-
-	needed, file, err := shouldCheckForUpdate(project)
+	home := t.TempDir()
+	manifest, err := config.LoadManifest(project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !needed {
-		t.Fatal("首次应执行检查")
+	upstream := manifest.UpstreamURL()
+
+	// 首次后台刷新：从真实本地 git fixture 探测最新 tag 并写入统一缓存。
+	runBackgroundUpdateCheck(backgroundCheckRequest{
+		HomeDir:       home,
+		ForgeUpstream: upstream,
+		ForgeRoot:     project,
+		ResolveForge:  latestStableTagWithin,
+	})
+
+	var stderr bytes.Buffer
+	spawned := false
+	NotifyAndRefreshUpdates(UpdateCheckOptions{
+		CLIVersion:  "0.6.1-dev",
+		ProjectRoot: project,
+		HomeDir:     home,
+		Stderr:      &stderr,
+		Spawn: func(_ []string) error {
+			spawned = true
+			return nil
+		},
+	})
+	if spawned {
+		t.Fatal("24 小时有效缓存内不应再次触发后台检查")
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "EGA-Forge 有新版本 v0.2.0") || !strings.Contains(msg, "当前 0.1.0") || !strings.Contains(msg, "ega sync") {
+		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", msg)
 	}
 
-	original := os.Stderr
-	reader, writer, err := os.Pipe()
+	cacheFile, err := updateCheckCacheFile(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Stderr = writer
-	CheckForUpdate(project)
-	_ = writer.Close()
-	os.Stderr = original
-	message, _ := io.ReadAll(reader)
-	_ = reader.Close()
-	if !strings.Contains(string(message), "有新版本 v0.2.0") || !strings.Contains(string(message), "当前 0.1.0") {
-		t.Fatalf("应在 stderr 提示新版本与当前 manifest 版本，实际 %q", string(message))
-	}
-
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatalf("检查后应写入缓存 %s: %v", file, err)
-	}
-	var cache updateCheckCache
-	if err := json.Unmarshal(data, &cache); err != nil {
-		t.Fatalf("缓存不是合法 JSON: %v", err)
-	}
-	if cache.Latest != "v0.2.0" || cache.CheckedAt <= 0 {
-		t.Fatalf("缓存内容不对: %+v", cache)
-	}
-
-	needed, _, err = shouldCheckForUpdate(project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if needed {
-		t.Fatal("24 小时内不应重复检查")
+	state := readUpdateCheckState(cacheFile)
+	entry := state.Forge[upstream]
+	if entry.Latest != "v0.2.0" || entry.CheckedAt <= 0 || entry.Failed {
+		t.Fatalf("缓存内容不对: %+v", entry)
 	}
 }
 
@@ -467,5 +466,86 @@ func TestCopySyncFileSkipsUnchangedContent(t *testing.T) {
 	}
 	if string(got) != "updated content\n" {
 		t.Fatalf("更新后内容 = %q", string(got))
+	}
+}
+
+func TestSyncUpdatesMinCLIAndManagedFromUpstream(t *testing.T) {
+	project, upstream := newSyncFixture(t, config.ProjectTypeRobot, nil)
+
+	// 在上游 v0.3.0 中新增受管目录 _hal/、抬高 min_cli 到 0.5.0，并写好上游 egaproject.toml。
+	writeSyncTestFile(t, upstream, "_hal/driver.hpp", "// hal v0.3.0\n")
+	writeSyncTestFile(t, upstream, config.ManifestFileName, `manifest_version = 1
+[project]
+name = "EGA-Forge"
+type = "forge"
+[forge]
+version = "0.3.0"
+min_cli = "0.5.0"
+[sync]
+managed = ["_egadapter/", "_hal/", "CMakeLists.txt"]
+[targets]
+default = "robot"
+[targets.robot]
+config = "config/targets/robot.yaml"
+generated_dir = "app/generated/"
+preset = "arm-release"
+`)
+	runMigrateTestGit(t, upstream, "add", ".")
+	runMigrateTestGit(t, upstream, "commit", "-m", "v0.3.0 add _hal and bump min_cli")
+	runMigrateTestGit(t, upstream, "tag", "v0.3.0")
+
+	manifest, err := config.LoadManifest(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 若当前 CLI 低于上游 min_cli，应先拒绝并提示 ega update。
+	if err := syncProject(manifest, syncOptions{Yes: true, CLIVersion: "0.4.0"}); err == nil || !strings.Contains(err.Error(), "ega update") {
+		t.Fatalf("CLI 版本低于上游 min_cli 时应拦截，实际：%v", err)
+	}
+
+	// 2. CLI 满足要求时，--yes 应同步新增的 _hal/ 并原地更新 version、min_cli 和 managed。
+	if err := syncProject(manifest, syncOptions{Yes: true, CLIVersion: "0.6.2"}); err != nil {
+		t.Fatalf("syncProject 失败: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "_hal", "driver.hpp")); err != nil {
+		t.Fatalf("新增受管目录 _hal/ 未同步到本地: %v", err)
+	}
+	updated, err := config.LoadManifest(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Forge.Version != "0.3.0" || updated.Forge.MinCLI != "0.5.0" {
+		t.Fatalf("清单版本或 min_cli 未更新: %+v", updated.Forge)
+	}
+	foundHal := false
+	for _, m := range updated.Sync.Managed {
+		if m == "_hal/" {
+			foundHal = true
+		}
+	}
+	if !foundHal {
+		t.Fatalf("清单 [sync].managed 缺少 _hal/: %v", updated.Sync.Managed)
+	}
+
+	// 3. 若上游 v0.4.0 升到 manifest_version = 2，ega sync 必须拒绝并引导 ega migrate。
+	writeSyncTestFile(t, upstream, config.ManifestFileName, "manifest_version = 2\n")
+	runMigrateTestGit(t, upstream, "add", config.ManifestFileName)
+	runMigrateTestGit(t, upstream, "commit", "-m", "v0.4.0 manifest v2")
+	runMigrateTestGit(t, upstream, "tag", "v0.4.0")
+
+	if err := syncProject(updated, syncOptions{Yes: true, Force: true, CLIVersion: "0.6.2"}); err == nil || !strings.Contains(err.Error(), "ega migrate") {
+		t.Fatalf("上游 manifest_version 升级时应拒绝 sync 并引导 ega migrate，实际：%v", err)
+	}
+}
+
+func writeSyncTestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

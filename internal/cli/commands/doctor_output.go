@@ -184,6 +184,8 @@ func (p doctorPrinter) check(r *doctor.Report, c doctor.Check) {
 		label = "框架目录"
 	case "project.not_found":
 		label, location = "工程定位", ""
+	case "project.legacy":
+		label, location = "旧版工程", ""
 	case "target.valid":
 		if !p.verbose {
 			location = ""
@@ -194,6 +196,8 @@ func (p doctorPrinter) check(r *doctor.Report, c doctor.Check) {
 		label = "状态机"
 	case "fsm.actions_missing":
 		label = "状态机动作类"
+	case "robot.safety_missing":
+		label = "Robot 安全接口"
 	case "sync.valid":
 		return // 已按规则类型列出统计。
 	}

@@ -98,15 +98,43 @@ func ManifestPath(root string) string {
 	return filepath.Join(root, ManifestFileName)
 }
 
-var manifestVersionLinePattern = regexp.MustCompile(`^(\s*version\s*=\s*")([^"]*)(".*)$`)
+var (
+	manifestVersionLinePattern = regexp.MustCompile(`^(\s*version\s*=\s*")([^"]*)(".*)$`)
+	manifestMinCLILinePattern  = regexp.MustCompile(`^(\s*min_cli\s*=\s*")([^"]*)(".*)$`)
+	manifestManagedStartRe     = regexp.MustCompile(`^(\s*)managed\s*=\s*\[`)
+)
+
+// ManifestSyncUpdate 描述 ega sync 完成后需要原地写回 egaproject.toml 的受限字段。
+type ManifestSyncUpdate struct {
+	Version string   // 更新 [forge].version（非空时生效）
+	MinCLI  string   // 更新 [forge].min_cli（非空时生效）
+	Managed []string // 替换 [sync].managed（非 nil 时生效）
+}
 
 // UpdateManifestForgeVersion 原地更新 egaproject.toml 中 [forge].version 字段，
 // 保留文件原有注释、排版与换行符。
 func UpdateManifestForgeVersion(root, version string) error {
-	normalized := strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if _, ok := parseSemVer(normalized); !ok {
-		return &ConfigError{Message: fmt.Sprintf("版本号 %q 不是有效的 SemVer", version)}
+	return UpdateManifestAfterSync(root, ManifestSyncUpdate{Version: version})
+}
+
+// UpdateManifestAfterSync 原地更新 egaproject.toml 中由 ega sync 维护的受限字段
+// （[forge].version、可选 [forge].min_cli 与 [sync].managed），保留其余配置与注释。
+func UpdateManifestAfterSync(root string, update ManifestSyncUpdate) error {
+	var normalizedVer string
+	if strings.TrimSpace(update.Version) != "" {
+		normalizedVer = strings.TrimPrefix(strings.TrimSpace(update.Version), "v")
+		if _, ok := parseSemVer(normalizedVer); !ok {
+			return &ConfigError{Message: fmt.Sprintf("版本号 %q 不是有效的 SemVer", update.Version)}
+		}
 	}
+	var normalizedMinCLI string
+	if strings.TrimSpace(update.MinCLI) != "" {
+		normalizedMinCLI = strings.TrimPrefix(strings.TrimSpace(update.MinCLI), "v")
+		if _, ok := parseSemVer(normalizedMinCLI); !ok {
+			return &ConfigError{Message: fmt.Sprintf("min_cli %q 不是有效的 SemVer", update.MinCLI)}
+		}
+	}
+
 	filePath := ManifestPath(root)
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
@@ -117,10 +145,14 @@ func UpdateManifestForgeVersion(root, version string) error {
 		lineEnding = "\r\n"
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+
 	section := ""
-	updated := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
+	versionUpdated := normalizedVer == ""
+	minCLIUpdated := normalizedMinCLI == ""
+	managedUpdated := update.Managed == nil
+
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") {
 			if end := strings.Index(trimmed, "]"); end > 1 {
 				section = strings.TrimSpace(trimmed[1:end])
@@ -128,16 +160,48 @@ func UpdateManifestForgeVersion(root, version string) error {
 			continue
 		}
 		if section == "forge" {
-			if match := manifestVersionLinePattern.FindStringSubmatch(line); match != nil {
-				lines[i] = match[1] + normalized + match[3]
-				updated = true
-				break
+			if !versionUpdated {
+				if match := manifestVersionLinePattern.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + normalizedVer + match[3]
+					versionUpdated = true
+					continue
+				}
+			}
+			if !minCLIUpdated {
+				if match := manifestMinCLILinePattern.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + normalizedMinCLI + match[3]
+					minCLIUpdated = true
+					continue
+				}
+			}
+		}
+		if section == "sync" && !managedUpdated {
+			if match := manifestManagedStartRe.FindStringSubmatch(lines[i]); match != nil {
+				endIdx, ok := findTOMLArrayEnd(lines, i)
+				if !ok {
+					return &ConfigError{Message: fmt.Sprintf("%s 中的 [sync].managed 数组未正确闭合", filePath)}
+				}
+				replacement := formatManagedArrayLines(match[1], update.Managed)
+				nextLines := make([]string, 0, len(lines)-(endIdx-i+1)+len(replacement))
+				nextLines = append(nextLines, lines[:i]...)
+				nextLines = append(nextLines, replacement...)
+				nextLines = append(nextLines, lines[endIdx+1:]...)
+				lines = nextLines
+				i += len(replacement) - 1
+				managedUpdated = true
 			}
 		}
 	}
-	if !updated {
+	if !versionUpdated {
 		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [forge].version 字段", filePath)}
 	}
+	if !minCLIUpdated {
+		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [forge].min_cli 字段", filePath)}
+	}
+	if !managedUpdated {
+		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [sync].managed 字段", filePath)}
+	}
+
 	next := []byte(strings.Join(lines, lineEnding))
 	if _, err := ParseManifest(next, filePath); err != nil {
 		return err
@@ -146,6 +210,83 @@ func UpdateManifestForgeVersion(root, version string) error {
 		return &ConfigError{Message: fmt.Sprintf("写入 %s 失败: %v", filePath, err)}
 	}
 	return nil
+}
+
+func findTOMLArrayEnd(lines []string, startIdx int) (int, bool) {
+	depth := 0
+	for i := startIdx; i < len(lines); i++ {
+		line := lines[i]
+		inQuote := false
+		escaped := false
+		for j := 0; j < len(line); j++ {
+			ch := line[j]
+			if inQuote {
+				if escaped {
+					escaped = false
+					continue
+				}
+				if ch == '\\' {
+					escaped = true
+				} else if ch == '"' {
+					inQuote = false
+				}
+				continue
+			}
+			if ch == '#' {
+				break
+			}
+			switch ch {
+			case '"':
+				inQuote = true
+			case '[':
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					return i, true
+				}
+			}
+		}
+	}
+	return -1, false
+}
+
+func formatManagedArrayLines(indent string, items []string) []string {
+	if len(items) == 0 {
+		return []string{indent + "managed = []"}
+	}
+	out := make([]string, 0, len(items)+2)
+	out = append(out, indent+"managed = [")
+	for _, item := range items {
+		out = append(out, indent+"    "+strconv.Quote(item)+",")
+	}
+	out = append(out, indent+"]")
+	return out
+}
+
+// ReadManifestVersion 仅读取 egaproject.toml 中的 manifest_version，供跨大版本门禁判断。
+func ReadManifestVersion(root string) (int, error) {
+	raw, err := os.ReadFile(ManifestPath(root))
+	if err != nil {
+		return 0, err
+	}
+	var header struct {
+		ManifestVersion int `toml:"manifest_version"`
+	}
+	if _, err := toml.Decode(string(raw), &header); err != nil {
+		return 0, err
+	}
+	return header.ManifestVersion, nil
+}
+
+// CompareSemVerStrings 比较两个 SemVer 字符串（允许带 v 前缀）。
+func CompareSemVerStrings(a, b string) (int, bool) {
+	va, okA := parseSemVer(a)
+	vb, okB := parseSemVer(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	return compareSemVer(va, vb), true
 }
 
 // LoadManifest 读取并校验项目根目录下的 egaproject.toml。
