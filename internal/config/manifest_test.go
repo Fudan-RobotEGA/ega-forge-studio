@@ -295,3 +295,131 @@ func TestUpdateManifestForgeVersionPreservesComments(t *testing.T) {
 		t.Fatalf("Forge.Version = %q，期望 0.5.0", loaded.Forge.Version)
 	}
 }
+
+func TestUpdateManifestForInit(t *testing.T) {
+	root := t.TempDir()
+	original := strings.Join([]string{
+		"# 顶部注释",
+		"manifest_version = 1",
+		"",
+		"[project]",
+		`name = "EGA-Forge"`,
+		`type = "forge"`,
+		`mcu = "stm32h723vgt6"`,
+		`description = "默认模板描述"`,
+		"",
+		"[forge]",
+		`version = "0.5.0"`,
+		`min_cli = "0.4.0"`,
+		`# upstream = "https://github.com/Fudan-RobotEGA/EGA-Forge"`,
+		"",
+		"[targets]",
+		`default = "robot"`,
+		"",
+		"[targets.robot]",
+		`variant = "competition"`,
+		`config = "config/targets/robot.yaml"`,
+		`generated_dir = "app/generated/"`,
+		`preset = "arm-release"`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(ManifestPath(root), []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	desc := `2026 "步兵" 固件`
+	err := UpdateManifestForInit(root, ManifestInitUpdate{
+		Name:         "infantry-2026",
+		Type:         ProjectTypeRobot,
+		MCU:          "stm32h723zgt6",
+		Description:  &desc,
+		ForgeVersion: "v0.5.2",
+		Upstream:     "https://github.com/CustomOrg/EGA-Forge",
+	})
+	if err != nil {
+		t.Fatalf("UpdateManifestForInit 失败: %v", err)
+	}
+
+	raw, err := os.ReadFile(ManifestPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "# 顶部注释") {
+		t.Fatalf("未保留原注释:\n%s", string(raw))
+	}
+
+	loaded, err := LoadManifest(root)
+	if err != nil {
+		t.Fatalf("更新后解析失败: %v", err)
+	}
+	if loaded.Project.Name != "infantry-2026" || loaded.Project.Type != ProjectTypeRobot {
+		t.Fatalf("Project = %+v", loaded.Project)
+	}
+	if loaded.Project.MCU != "stm32h723zgt6" || loaded.Project.Description != desc {
+		t.Fatalf("MCU/Description = %+v", loaded.Project)
+	}
+	if loaded.Forge.Version != "0.5.2" || loaded.Forge.Upstream != "https://github.com/CustomOrg/EGA-Forge" {
+		t.Fatalf("Forge = %+v", loaded.Forge)
+	}
+
+	// 清空 description 并校验非法 type 被拒绝。
+	empty := ""
+	if err := UpdateManifestForInit(root, ManifestInitUpdate{Description: &empty}); err != nil {
+		t.Fatalf("清空 description 失败: %v", err)
+	}
+	loaded, err = LoadManifest(root)
+	if err != nil || loaded.Project.Description != "" {
+		t.Fatalf("清空后 Description = %q, err = %v", loaded.Project.Description, err)
+	}
+	if err := UpdateManifestForInit(root, ManifestInitUpdate{Type: "invalid"}); err == nil {
+		t.Fatal("非法 type 应报错")
+	}
+}
+
+func TestUpdateManifestForInitPrefersActiveUpstreamOverComment(t *testing.T) {
+	root := t.TempDir()
+	original := strings.Join([]string{
+		"manifest_version = 1",
+		"",
+		"[project]",
+		`name = "EGA-Forge"`,
+		`type = "forge"`,
+		"",
+		"[forge]",
+		`version = "0.5.0"`,
+		`min_cli = "0.4.0"`,
+		`# upstream = "https://github.com/Fudan-RobotEGA/EGA-Forge"`,
+		`upstream = "https://github.com/OldOrg/EGA-Forge"`,
+		"",
+		"[targets]",
+		`default = "robot"`,
+		"",
+		"[targets.robot]",
+		`variant = "competition"`,
+		`config = "config/targets/robot.yaml"`,
+		`generated_dir = "app/generated/"`,
+		`preset = "arm-release"`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(ManifestPath(root), []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := UpdateManifestForInit(root, ManifestInitUpdate{
+		Type:     ProjectTypeRobot,
+		Upstream: "https://github.com/NewOrg/EGA-Forge",
+	})
+	if err != nil {
+		t.Fatalf("存在注释示例与生效 upstream 时更新失败: %v", err)
+	}
+	raw, err := os.ReadFile(ManifestPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `# upstream = "https://github.com/Fudan-RobotEGA/EGA-Forge"`) {
+		t.Fatalf("不应取消注释示例行:\n%s", string(raw))
+	}
+	loaded, err := LoadManifest(root)
+	if err != nil || loaded.Forge.Upstream != "https://github.com/NewOrg/EGA-Forge" {
+		t.Fatalf("加载更新后的 upstream 失败: loaded=%+v err=%v", loaded, err)
+	}
+}

@@ -18,9 +18,9 @@ func Execute(version string) int {
 	settings := &utils.Options{}
 	root := newRootCommand(settings, version)
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
-		// doctor、version 及后台版本检查保持只读。
+		// 只读命令和 init 的目录预检不触发清理。
 		switch cmd.Name() {
-		case "doctor", "version", "__check-update":
+		case "doctor", "version", "init", "__check-update":
 			return
 		}
 		update.CleanupOldExecutable()
@@ -46,7 +46,7 @@ func checkForUpdateAfterCommand(settings *utils.Options, executed *cobra.Command
 	}
 	if executed != nil {
 		switch executed.Name() {
-		case "studio", "sync", "update", "migrate", "help", "completion", "doctor", "version", "__check-update":
+		case "studio", "sync", "update", "migrate", "init", "help", "completion", "doctor", "version", "__check-update":
 			return
 		}
 	}
@@ -74,6 +74,7 @@ func newRootCommand(settings *utils.Options, version string) *cobra.Command {
 		commands.NewVersionCommand(version),
 		commands.NewStudioCommand(settings),
 		commands.NewUpdateCommand(version),
+		commands.NewInitCommand(settings),
 		commands.NewSyncCommand(settings),
 		commands.NewMigrateCommand(settings),
 		commands.NewConfigCommand(settings),

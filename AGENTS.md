@@ -35,7 +35,7 @@
    - 修改 `studio/*.go` 中暴露给前端的方法名、参数、返回值或 JSON 字段时，必须同步更新 `studio/frontend/src/api.ts` 及相关 TS 类型与组件。
 3. **配置、清单归属与设备表一致性**
    - `egaproject.toml` 归**业务工程（用户）所有**，是项目定位、`min_cli` 版本校验、`[targets]` + `variant` 配置/生成/构建以及 `[sync]` 同步边界的单一事实来源（Fail Fast；无 `egaproject.toml` 的 0.3.x / 0.4.x 旧工程由 `ega migrate` 迁移）。
-   - **CLI 对 `egaproject.toml` 的读写边界**：绝大多数命令（`doctor`、`config`、`firmware`、`bench`、`debug`、`var`、`update` 等）对 `egaproject.toml` **严格只读**，按清单驱动 Forge 工程；仅在显式修改命令中做受限写入：`ega migrate` 为旧工程一次性生成初始清单，`ega sync` 仅在用户确认（或 `--yes`）后原地更新 `[forge].version`、上游抬高的 `[forge].min_cli` 及 `[sync].managed` 增量，**绝不覆盖**用户的 `[project]`、`[targets]`、`[sync].exclude` 与自定义注释；`manifest_version` 跨大版本变更禁止由 `ega sync` 自动修改，需拦截并引导升级 CLI / 运行 `ega migrate`。
+   - **CLI 对 `egaproject.toml` 的读写边界**：绝大多数命令（`doctor`、`config`、`firmware`、`bench`、`debug`、`var`、`update` 等）对 `egaproject.toml` **严格只读**，按清单驱动 Forge 工程；仅在显式修改命令中做受限写入：`ega init` 在初始化或将模板仓库就地转为业务项目时原地更新 `[project]`（如 `name`、`type = "robot"`、`description`、`mcu`）与 `[forge]`（`version`、自定义 `upstream`）字段，`ega migrate` 为旧工程一次性生成初始清单，`ega sync` 仅在用户确认（或 `--yes`）后原地更新 `[forge].version`、上游抬高的 `[forge].min_cli` 及 `[sync].managed` 增量，**绝不覆盖**用户的 `[project]`、`[targets]`、`[sync].exclude` 与自定义注释；`manifest_version` 跨大版本变更禁止由 `ega sync` 自动修改，需拦截并引导升级 CLI / 运行 `ega migrate`。
    - 修改配置 schema、设备型号、状态机或生成器逻辑时，需同步检查 `internal/config/`、前端配置模型/组件（`studio/frontend/src/`）与 `testdata/config/` 的一致性。
 4. **跨平台兼容性（Windows + Linux + macOS 三平台通用）**
    - `cmd/ega/` 与 `internal/` 必须始终保证 **Windows amd64**、**Linux amd64** 与 **macOS arm64**（均使用 `CGO_ENABLED=0`）三平台均可正常编译与运行。

@@ -99,10 +99,212 @@ func ManifestPath(root string) string {
 }
 
 var (
-	manifestVersionLinePattern = regexp.MustCompile(`^(\s*version\s*=\s*")([^"]*)(".*)$`)
-	manifestMinCLILinePattern  = regexp.MustCompile(`^(\s*min_cli\s*=\s*")([^"]*)(".*)$`)
-	manifestManagedStartRe     = regexp.MustCompile(`^(\s*)managed\s*=\s*\[`)
+	manifestVersionLinePattern       = regexp.MustCompile(`^(\s*version\s*=\s*")([^"]*)(".*)$`)
+	manifestMinCLILinePattern        = regexp.MustCompile(`^(\s*min_cli\s*=\s*")([^"]*)(".*)$`)
+	manifestManagedStartRe           = regexp.MustCompile(`^(\s*)managed\s*=\s*\[`)
+	manifestProjectNameRe            = regexp.MustCompile(`^(\s*name\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
+	manifestProjectTypeRe            = regexp.MustCompile(`^(\s*type\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
+	manifestProjectMCURe             = regexp.MustCompile(`^(\s*mcu\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
+	manifestProjectDescriptionRe     = regexp.MustCompile(`^(\s*description\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
+	manifestForgeUpstreamRe          = regexp.MustCompile(`^(\s*)(upstream\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
+	manifestForgeCommentedUpstreamRe = regexp.MustCompile(`^(\s*)#\s*(upstream\s*=\s*)"(?:[^"\\]|\\.)*"(.*)$`)
 )
+
+// ManifestInitUpdate 描述 ega init 初始化或转正项目时需要原地写回 egaproject.toml 的字段。
+type ManifestInitUpdate struct {
+	Name         string  // 更新 [project].name（非空时生效）
+	Type         string  // 更新 [project].type（非空时生效，通常为 "robot"）
+	MCU          string  // 更新 [project].mcu（非空时生效）
+	Description  *string // 更新 [project].description（非 nil 时生效，支持显式清空）
+	ForgeVersion string  // 更新 [forge].version（非空时生效）
+	Upstream     string  // 更新或写入 [forge].upstream（非空时生效）
+}
+
+// UpdateManifestForInit 原地更新 egaproject.toml 中由 ega init 设置的项目元信息，
+// 保留文件原有注释、排版与换行符，并在落盘前通过 ParseManifest 做完整性校验。
+func UpdateManifestForInit(root string, update ManifestInitUpdate) error {
+	name := strings.TrimSpace(update.Name)
+	projectType := strings.TrimSpace(update.Type)
+	if projectType != "" && projectType != ProjectTypeForge && projectType != ProjectTypeRobot {
+		return &ConfigError{Message: fmt.Sprintf("项目类型 %q 非法，仅支持 %q 或 %q", projectType, ProjectTypeForge, ProjectTypeRobot)}
+	}
+	mcu := strings.TrimSpace(update.MCU)
+	upstream := strings.TrimSpace(update.Upstream)
+	var normalizedVer string
+	if strings.TrimSpace(update.ForgeVersion) != "" {
+		normalizedVer = strings.TrimPrefix(strings.TrimSpace(update.ForgeVersion), "v")
+		if _, ok := parseSemVer(normalizedVer); !ok {
+			return &ConfigError{Message: fmt.Sprintf("版本号 %q 不是有效的 SemVer", update.ForgeVersion)}
+		}
+	}
+
+	filePath := ManifestPath(root)
+	if err := CheckConfigFile(root, ManifestFileName); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return &ConfigError{Message: fmt.Sprintf("读取 %s 失败: %v", filePath, err)}
+	}
+	lineEnding := "\n"
+	if strings.Contains(string(raw), "\r\n") {
+		lineEnding = "\r\n"
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+
+	section := ""
+	projectSectionEnd := -1
+	forgeSectionEnd := -1
+	commentedUpstreamIdx := -1
+
+	nameUpdated := name == ""
+	typeUpdated := projectType == ""
+	mcuUpdated := mcu == ""
+	descUpdated := update.Description == nil
+	verUpdated := normalizedVer == ""
+	upstreamUpdated := upstream == ""
+
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") {
+			if end := strings.Index(trimmed, "]"); end > 1 {
+				section = strings.TrimSpace(trimmed[1:end])
+			}
+			continue
+		}
+		switch section {
+		case "project":
+			if trimmed != "" {
+				projectSectionEnd = i
+			}
+			if !nameUpdated {
+				if match := manifestProjectNameRe.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + strconv.Quote(name) + match[2]
+					nameUpdated = true
+					continue
+				}
+			}
+			if !typeUpdated {
+				if match := manifestProjectTypeRe.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + strconv.Quote(projectType) + match[2]
+					typeUpdated = true
+					continue
+				}
+			}
+			if !mcuUpdated {
+				if match := manifestProjectMCURe.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + strconv.Quote(mcu) + match[2]
+					mcuUpdated = true
+					continue
+				}
+			}
+			if !descUpdated {
+				if match := manifestProjectDescriptionRe.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + strconv.Quote(strings.TrimSpace(*update.Description)) + match[2]
+					descUpdated = true
+					continue
+				}
+			}
+		case "forge":
+			if trimmed != "" {
+				forgeSectionEnd = i
+			}
+			if !verUpdated {
+				if match := manifestVersionLinePattern.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + normalizedVer + match[3]
+					verUpdated = true
+					continue
+				}
+			}
+			if !upstreamUpdated {
+				if match := manifestForgeUpstreamRe.FindStringSubmatch(lines[i]); match != nil {
+					lines[i] = match[1] + match[2] + strconv.Quote(upstream) + match[3]
+					upstreamUpdated = true
+					continue
+				}
+				if commentedUpstreamIdx < 0 && manifestForgeCommentedUpstreamRe.MatchString(lines[i]) {
+					commentedUpstreamIdx = i
+				}
+			}
+		}
+	}
+
+	if !nameUpdated {
+		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [project].name 字段", filePath)}
+	}
+	if !typeUpdated {
+		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [project].type 字段", filePath)}
+	}
+	if !verUpdated {
+		return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [forge].version 字段", filePath)}
+	}
+
+	// 若 [forge] 段中未找到生效的 upstream，则优先取消注释并替换已有示例行（不改变行号索引）。
+	if !upstreamUpdated && commentedUpstreamIdx >= 0 {
+		if match := manifestForgeCommentedUpstreamRe.FindStringSubmatch(lines[commentedUpstreamIdx]); match != nil {
+			lines[commentedUpstreamIdx] = match[1] + match[2] + strconv.Quote(upstream) + match[3]
+			upstreamUpdated = true
+		}
+	}
+
+	// 可选字段在模板中缺失时，追加到对应 section 末尾。
+	if !mcuUpdated || !descUpdated {
+		if projectSectionEnd < 0 {
+			return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [project] 配置段", filePath)}
+		}
+		var additions []string
+		if !mcuUpdated {
+			additions = append(additions, "mcu = "+strconv.Quote(mcu))
+		}
+		if !descUpdated {
+			additions = append(additions, "description = "+strconv.Quote(strings.TrimSpace(*update.Description)))
+		}
+		lines = insertLinesAfter(lines, projectSectionEnd, additions)
+		if forgeSectionEnd > projectSectionEnd {
+			forgeSectionEnd += len(additions)
+		}
+	}
+	if !upstreamUpdated {
+		if forgeSectionEnd < 0 {
+			return &ConfigError{Message: fmt.Sprintf("%s 中未找到 [forge] 配置段", filePath)}
+		}
+		lines = insertLinesAfter(lines, forgeSectionEnd, []string{"upstream = " + strconv.Quote(upstream)})
+	}
+
+	next := []byte(strings.Join(lines, lineEnding))
+	if _, err := ParseManifest(next, filePath); err != nil {
+		return err
+	}
+	// 同目录写完再替换，避免转换失败时留下被截断的模板清单。
+	info, err := os.Lstat(filePath)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("项目清单路径已变化：%s", filePath)
+	}
+	tmp, err := os.CreateTemp(root, ".egaproject-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(next); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filePath)
+}
+
+func insertLinesAfter(lines []string, index int, additions []string) []string {
+	out := make([]string, 0, len(lines)+len(additions))
+	out = append(out, lines[:index+1]...)
+	out = append(out, additions...)
+	out = append(out, lines[index+1:]...)
+	return out
+}
 
 // ManifestSyncUpdate 描述 ega sync 完成后需要原地写回 egaproject.toml 的受限字段。
 type ManifestSyncUpdate struct {

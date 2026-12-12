@@ -56,6 +56,34 @@ ega firmware build bench            # 按 egaproject.toml 声明构建 Bench 目
 ega --help                          # 查看全部子命令
 ```
 
+### 初始化本地项目
+
+```powershell
+ega init infantry-2026              # 在新目录或空目录中创建项目
+ega init                            # 初始化当前空目录，或将当前 forge 模板转换为 robot
+ega init hero --yes                 # 使用本地默认值
+ega init hero --upstream ../EGA-Forge --version v0.5.0  # 从带稳定版本标签的本地 Git 仓库离线创建
+```
+
+新建项目时，`ega init` 默认下载官方最新稳定模板（要求 v0.5.0 或更高版本），生成默认目标代码并初始化本地 Git。用 `--no-generate` 或 `--no-git` 可跳过相应步骤。默认不检查 GitHub 登录状态、不提交代码、不修改远端，也不发布项目。
+
+- 空目录可以仅含有效的 `.git/`，此时仓库须无提交历史、无暂存文件。其他普通非空目录、用户主目录、桌面、文档、下载、临时目录本身及已有工程的子目录会被拒绝。请在合适的位置指定新项目目录。
+- 已有项目需具备合法的 `egaproject.toml`、关键框架目录、CMake 文件及默认目标配置。转换 `forge` 时保留源码和 Git 历史；覆盖或清理已有生成文件前会列出路径并单独确认。对 `robot` 重复执行会直接显示项目信息。旧版工程请使用 `ega migrate`。
+
+### 可选：发布到 GitHub 私有仓库
+
+```powershell
+ega init infantry-2026 --publish    # 本地初始化完成后进入发布流程
+ega init --publish                  # 从已有业务项目发布
+ega init --publish --owner my-team  # 指定目标组织或当前登录的个人账号
+```
+
+发布需要交互式终端。第一次确认后才检查 GitHub 登录和仓库归属；核对目标、分支、历史及待提交内容后，再次确认才会提交、创建空的私有仓库并推送。两次确认按回车均取消发布，`--yes` 只适用于本地初始化。取消或发布失败时保留本地项目。
+
+新建时仅提交本次初始化产生的项目文件。已有 `robot` 项目会发布当前分支历史及已暂存的变更，请先用 `git status` 核对范围。没有提交历史的现有项目请先用 `git add <路径>` 选择要发布的文件（包括 `egaproject.toml`）。原模板 `origin` 经确认后保留为 `upstream`，已有其他 `origin` 时停止发布。
+
+### 同步与迁移
+
 同步固件仓库官方稳定版本的框架文件（依据 `egaproject.toml` 中的 `[sync]` 路径规则）：
 
 ```powershell

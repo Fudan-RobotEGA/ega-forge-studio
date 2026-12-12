@@ -124,7 +124,7 @@ func nonInteractiveGitEnv() []string {
 	} else {
 		sshCommand = "ssh -o BatchMode=yes"
 	}
-	return []string{"GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=" + sshCommand}
+	return []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=" + sshCommand}
 }
 
 type versionTag struct {
